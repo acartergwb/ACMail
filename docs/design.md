@@ -6,12 +6,14 @@ The first version is mail only. No calendar.
 ## How it works for the person
 
 - Two panes: the message list and the message. No ribbon.
-- New mail is grouped at the top of the list, then today, then older days.
+- Mail that arrived since you last looked is grouped at the top as New, then today, then
+  older days. Unread mail is bold wherever it is. New is not the same as unread, because
+  many people leave a lot of mail unread and it would bury the list.
 - Reply opens under the message, so what you are answering stays on screen.
 - Send waits 10 seconds, with Undo. Mail cannot be recalled once Domino has it.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
-- Search is one box. It answers from the local copy, and can go on to Domino.
+- Search is one box. It answers from the local copy, which holds the whole mailbox.
 - Addresses outside your own mail domain are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
@@ -40,7 +42,8 @@ database, and a background sync keeps that database current.
 
 1. Launch: draw the list from SQLite, then sync.
 2. Sync: ask for the newest page of the inbox, compare UNIDs, fetch what is missing.
-3. Bodies: fetch the newest ones ahead of time, so opening a message is a local read.
+3. Bodies: fetch the newest first, then the rest of the mailbox in the background, five at
+   a time, so opening a message is a local read.
 4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
    when offline, and put it back with a message if Domino refuses.
 5. Search: SQLite full-text index over subject, people and body.
@@ -79,19 +82,33 @@ These are known to work:
 - send plain mail as JSON (Base64 body)
 - send attachments and replies as a draft plus a full MIME upload
 
-These are in the published spec but **not tested yet**. Versions of the API differ, so the
-app checks what the server supports instead of assuming:
+Tested with `tools/ApiProbe` on one real server and a mailbox of a few thousand messages.
+Versions of the API differ, so the app checks what a server supports instead of assuming.
 
-| Need | Call | If it does not work |
+| Need | Call | Result |
 |---|---|---|
-| Newest first, in pages | `GET /inbox` with `direction`, `column`, `skip` | Pull the whole view each sync |
-| Which messages are unread | `GET /messages?unread=true` | Track read state only from this app |
-| Folders | `GET /labels`, `GET` and `PATCH /messages/{labelid}` | Leave folders out of version 1 |
-| Drafts on the server | `GET /drafts` | Keep drafts local |
-| Flags and undo delete | `PATCH /messages` with `quickFlagOn`, `softDeleteOff` | Local flags; hold deletes for a few seconds before sending them |
-| Search older mail | `POST /search` with `type: FT` | Local search only |
+| Newest first, in pages | `GET /inbox?column=$70&direction=des&count=50&skip=0` | Works, 130 to 160 ms for 50. `direction` without `column` is ignored |
+| The whole inbox list | `GET /inbox?count=10000` | Works, about 1 second and 2 MB |
+| Open a message | `GET /message/{unid}` | 60 to 90 ms; five at once in about 160 ms |
+| Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms |
+| Delete and undo | `PATCH /messages` with `softDeleteOn`, `softDeleteOff` | Works. Undo puts the message back in the inbox |
+| Drafts on the server | `GET /drafts` | Listing works |
+| Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
+| Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
+| Unread | `GET /inbox?unread=true` | Works, no slower. Adds `@unread` to each row. The spec lists it only for `/messages`, but `/inbox` accepts it. Marking read and unread reads back correctly |
+| Mail in a folder | `GET /messages/{labelid}` | Works, about 80 ms. The count matches the folder list |
+| Move | `PATCH /messages/{labelid}` with `move` | Works both ways, 120 to 175 ms. To move back to the inbox, use the inbox's own id from `GET /labels` |
 
-Testing these is the first piece of work, because it decides which mockup features are real.
+Not tested: whether read marks set here match the ones in the Notes client when the API runs
+on a different server from the person's mail server.
+
+What this changes:
+
+- Server search cannot be relied on, so ACMail does not offer it. It copies the whole
+  mailbox in the background after the first page is on screen, and searches that.
+- No response carries a usable change marker, so the app cannot ask "what changed". It asks
+  for the newest page often, and compares the whole list less often to catch mail that was
+  deleted or moved somewhere else.
 
 Problems seen in some versions of the API, to design around:
 
@@ -125,8 +142,7 @@ The repo is public, so the app reads releases without signing in and carries no 
 
 ## Order of work
 
-1. Test the untested calls above against a real server, and time them.
-2. Core: first-launch setup, sign in, sync, local store.
-3. Reading: list, message, search.
-4. Writing: reply, new message, attachments, undo send.
-5. Installer and updates.
+1. Core: first-launch setup, sign in, sync, local store.
+2. Reading: list, message, search.
+3. Writing: reply, new message, attachments, undo send. Test non-ASCII text through MIME first.
+4. Installer and updates.

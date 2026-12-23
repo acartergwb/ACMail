@@ -6,7 +6,9 @@ The first version is mail only. No calendar.
 ## How it works for the person
 
 - Two panes: the message list and the message. No ribbon.
-- New mail is grouped at the top of the list, then today, then older days.
+- Mail that arrived since you last looked is grouped at the top as New, then today, then
+  older days. Unread mail is bold wherever it is. New is not the same as unread, because
+  many people leave a lot of mail unread and it would bury the list.
 - Reply opens under the message, so what you are answering stays on screen.
 - Send waits 10 seconds, with Undo. Mail cannot be recalled once Domino has it.
 - Delete and Move happen at once, with Undo.
@@ -93,8 +95,12 @@ Versions of the API differ, so the app checks what a server supports instead of 
 | Drafts on the server | `GET /drafts` | Listing works |
 | Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
 | Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
-| Unread | `GET /messages?unread=true` | Adds `@unread` to each row. **Not proven yet** on unread mail |
-| Mail in a folder, and moving | `GET` and `PATCH /messages/{labelid}` | **Not proven yet** |
+| Unread | `GET /inbox?unread=true` | Works, no slower. Adds `@unread` to each row. The spec lists it only for `/messages`, but `/inbox` accepts it. Marking read and unread reads back correctly |
+| Mail in a folder | `GET /messages/{labelid}` | Works, about 80 ms. The count matches the folder list |
+| Move | `PATCH /messages/{labelid}` with `move` | Works both ways, 120 to 175 ms. To move back to the inbox, use the inbox's own id from `GET /labels` |
+
+Not tested: whether read marks set here match the ones in the Notes client when the API runs
+on a different server from the person's mail server.
 
 What this changes:
 
@@ -136,8 +142,7 @@ The repo is public, so the app reads releases without signing in and carries no 
 
 ## Order of work
 
-1. Finish testing the calls above: unread, and mail in folders.
-2. Core: first-launch setup, sign in, sync, local store.
-3. Reading: list, message, search.
-4. Writing: reply, new message, attachments, undo send.
-5. Installer and updates.
+1. Core: first-launch setup, sign in, sync, local store.
+2. Reading: list, message, search.
+3. Writing: reply, new message, attachments, undo send. Test non-ASCII text through MIME first.
+4. Installer and updates.

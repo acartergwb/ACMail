@@ -1,7 +1,7 @@
 // Checks which Domino REST API mail calls a server supports, and how fast they are.
 // The password is typed here, kept in memory and never written or shown. The results file
 // holds statuses, timings, counts and field names, not mail content.
-// Usage: ApiProbe <https address> [results file]
+// Usage: ApiProbe <https address> [results file] [--unread-and-folders]
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -42,6 +42,14 @@ http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer
 
 const string Pim = "api/pim-v1/";
 await Get("mailbox info", "info");
+
+if (args.Contains("--unread-and-folders"))
+{
+    await UnreadAndFolders();
+    Save();
+    Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
+    return 0;
+}
 
 // Paging and order
 var all = await Get("inbox, everything", "inbox?count=10000");
@@ -95,6 +103,61 @@ await ChangeOneMessage();
 Save();
 Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
 return 0;
+
+async Task UnreadAndFolders()
+{
+    const string Newest = "messages?count=50&unread=true&column=$68&direction=des";
+    var inbox = await Get("inbox, newest 50", "inbox?count=50&column=$70&direction=des");
+    var inboxIds = Ids(inbox);
+    var mail = await Get("all mail, newest 50 with unread", Newest);
+    Note("newest inbox messages found in all mail", Ids(mail).Count(inboxIds.Contains));
+    Values(mail, k => k == "@unread");
+    Values(await Get("inbox, newest 50 with unread", "inbox?count=50&unread=true&column=$70&direction=des"), k => k == "@unread");
+
+    var labels = Rows(await Get("folders", "labels?includeUnreadCount=true")).OfType<JsonObject>().ToList();
+    string Text(JsonObject label, string field) => label[field]?.ToString() ?? "";
+    var inboxLabel = labels.FirstOrDefault(l => Text(l, "View").Contains("$Inbox"));
+    var folders = labels.Where(l => Text(l, "isFolder") == "true" && Text(l, "View") is { Length: > 0 } v && v[0] != '(').ToList();
+    Note("inbox is in the folder list", inboxLabel != null);
+    Note("own folders", folders.Count);
+    foreach (var f in folders.Take(3))
+    {
+        var listed = await Get("messages in one own folder", $"messages/{Uri.EscapeDataString(Text(f, "FolderId"))}?count=1000");
+        Note("folder says / list has", $"{Text(f, "DocumentCount")} / {Rows(listed).Count}");
+    }
+
+    Console.WriteLine("\nThe next part changes one inbox message: unread and read, then moves it to one of your folders and back.");
+    Console.WriteLine("Pick one you would not mind having to file again. These are your newest:");
+    var choices = inboxIds.Where(Ids(mail).Contains).Take(10).ToList();
+    for (var i = 0; i < choices.Count; i++)
+        Console.WriteLine($"  {i + 1}. {Rows(inbox).First(r => Id(r) == choices[i])?["$73"]}");
+    Console.Write("Number, or just Enter to skip: ");
+    if (!int.TryParse(Console.ReadLine(), out var n) || n < 1 || n > choices.Count) { Note("changes tested", false); return; }
+    var id = choices[n - 1];
+
+    async Task<string?> Unread() => Rows(await Get("read back unread", Newest)).FirstOrDefault(r => Id(r) == id)?["@unread"]?.ToString();
+    Task<Reply> Mark(bool unread) => Call(unread ? "mark unread" : "mark read", HttpMethod.Patch, Pim + "messages", new JsonObject { [unread ? "unreadOn" : "unreadOff"] = new JsonArray(id) });
+    var wasUnread = await Unread() == "true";
+    await Mark(true);
+    Note("marked unread, reads back as unread", await Unread() == "true");
+    await Mark(false);
+    Note("marked read, reads back as read", await Unread() == "false");
+    if (wasUnread) await Mark(true);
+
+    if (inboxLabel == null || folders.Count == 0) { Note("move tested", false); return; }
+    var target = Text(folders[0], "FolderId");
+    Task<Reply> Move(string label) => Call("move", HttpMethod.Patch, Pim + "messages/" + Uri.EscapeDataString(label), new JsonObject { ["move"] = new JsonArray(id) });
+    async Task<bool> In(string path) => Ids(await Get("look for the message", path + "?count=10000")).Contains(id);
+    var moved = await Move(target);
+    Note("moved message is in the folder", await In("messages/" + Uri.EscapeDataString(target)));
+    Note("moved message left the inbox", !await In("inbox"));
+    if (!moved.Ok) return;
+    await Move(Text(inboxLabel, "FolderId"));
+    var back = await In("inbox");
+    Note("moved back to the inbox", back);
+    Note("gone from the folder again", !await In("messages/" + Uri.EscapeDataString(target)));
+    if (!back) Console.WriteLine($"The message did not come back to the inbox. Look for it in the folder {Text(folders[0], "DisplayName")}.");
+}
 
 async Task ChangeOneMessage()
 {

@@ -11,7 +11,7 @@ The first version is mail only. No calendar.
 - Send waits 10 seconds, with Undo. Mail cannot be recalled once Domino has it.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
-- Search is one box. It answers from the local copy, and can go on to Domino.
+- Search is one box. It answers from the local copy, which holds the whole mailbox.
 - Addresses outside your own mail domain are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
@@ -40,7 +40,8 @@ database, and a background sync keeps that database current.
 
 1. Launch: draw the list from SQLite, then sync.
 2. Sync: ask for the newest page of the inbox, compare UNIDs, fetch what is missing.
-3. Bodies: fetch the newest ones ahead of time, so opening a message is a local read.
+3. Bodies: fetch the newest first, then the rest of the mailbox in the background, five at
+   a time, so opening a message is a local read.
 4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
    when offline, and put it back with a message if Domino refuses.
 5. Search: SQLite full-text index over subject, people and body.
@@ -79,19 +80,29 @@ These are known to work:
 - send plain mail as JSON (Base64 body)
 - send attachments and replies as a draft plus a full MIME upload
 
-These are in the published spec but **not tested yet**. Versions of the API differ, so the
-app checks what the server supports instead of assuming:
+Tested with `tools/ApiProbe` on one real server and a mailbox of a few thousand messages.
+Versions of the API differ, so the app checks what a server supports instead of assuming.
 
-| Need | Call | If it does not work |
+| Need | Call | Result |
 |---|---|---|
-| Newest first, in pages | `GET /inbox` with `direction`, `column`, `skip` | Pull the whole view each sync |
-| Which messages are unread | `GET /messages?unread=true` | Track read state only from this app |
-| Folders | `GET /labels`, `GET` and `PATCH /messages/{labelid}` | Leave folders out of version 1 |
-| Drafts on the server | `GET /drafts` | Keep drafts local |
-| Flags and undo delete | `PATCH /messages` with `quickFlagOn`, `softDeleteOff` | Local flags; hold deletes for a few seconds before sending them |
-| Search older mail | `POST /search` with `type: FT` | Local search only |
+| Newest first, in pages | `GET /inbox?column=$70&direction=des&count=50&skip=0` | Works, 130 to 160 ms for 50. `direction` without `column` is ignored |
+| The whole inbox list | `GET /inbox?count=10000` | Works, about 1 second and 2 MB |
+| Open a message | `GET /message/{unid}` | 60 to 90 ms; five at once in about 160 ms |
+| Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms |
+| Delete and undo | `PATCH /messages` with `softDeleteOn`, `softDeleteOff` | Works. Undo puts the message back in the inbox |
+| Drafts on the server | `GET /drafts` | Listing works |
+| Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
+| Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
+| Unread | `GET /messages?unread=true` | Adds `@unread` to each row. **Not proven yet** on unread mail |
+| Mail in a folder, and moving | `GET` and `PATCH /messages/{labelid}` | **Not proven yet** |
 
-Testing these is the first piece of work, because it decides which mockup features are real.
+What this changes:
+
+- Server search cannot be relied on, so ACMail does not offer it. It copies the whole
+  mailbox in the background after the first page is on screen, and searches that.
+- No response carries a usable change marker, so the app cannot ask "what changed". It asks
+  for the newest page often, and compares the whole list less often to catch mail that was
+  deleted or moved somewhere else.
 
 Problems seen in some versions of the API, to design around:
 
@@ -125,7 +136,7 @@ The repo is public, so the app reads releases without signing in and carries no 
 
 ## Order of work
 
-1. Test the untested calls above against a real server, and time them.
+1. Finish testing the calls above: unread, and mail in folders.
 2. Core: first-launch setup, sign in, sync, local store.
 3. Reading: list, message, search.
 4. Writing: reply, new message, attachments, undo send.

@@ -1,0 +1,62 @@
+using System.Windows;
+using System.Windows.Media;
+using ACMail.Core;
+using Microsoft.Win32;
+
+namespace ACMail.App;
+
+public partial class App : Application
+{
+    private static readonly Dictionary<string, (string Light, string Dark)> Palette = new()
+    {
+        ["Back"] = ("#F1F2F5", "#18181C"), ["Surface"] = ("#FFFFFF", "#202126"), ["Line"] = ("#D5D8DE", "#3A3C42"),
+        ["Text"] = ("#1B1C21", "#DCDEE4"), ["Second"] = ("#555963", "#A3A6AF"), ["Selected"] = ("#E3E6EB", "#33353D"),
+        ["Accent"] = ("#14724A", "#48C78E"), ["OnAccent"] = ("#FFFFFF", "#0C1C14"),
+        ["Warn"] = ("#6B4C00", "#EBC765"), ["Bad"] = ("#A32020", "#F08A8A")
+    };
+
+    private DataFolder _data = null!;
+    // Not Application.MainWindow: WPF sets and clears that one on its own.
+    private Window? _current;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        ApplyColors();
+        SystemEvents.UserPreferenceChanged += (_, change) => { if (change.Category == UserPreferenceCategory.General) Dispatcher.Invoke(ApplyColors); };
+        // Tests point this at a scratch folder.
+        _data = new DataFolder(Environment.GetEnvironmentVariable("ACMAIL_DATA"));
+
+        var account = _data.LoadAccount();
+        if (account != null && Uri.TryCreate(account.Server, UriKind.Absolute, out var server) && DominoClient.IsAllowed(server) && PasswordStore.Read(account) is { } password)
+            ShowMail(account, new DominoClient(server, account.User, password));
+        else ShowSetup(account, null);
+    }
+
+    public void ShowSetup(Account? account, string? problem) => Swap(new SetupWindow(_data, account, problem));
+
+    public void ShowMail(Account account, DominoClient domino) => Swap(new MainWindow(_data, account, domino));
+
+    /// <summary>Opens a window, closes the one before it, and ends the app when the last one is closed by hand.</summary>
+    private void Swap(Window next)
+    {
+        var last = _current;
+        _current = next;
+        next.Closed += (_, _) => { if (_current == next) Shutdown(); };
+        next.Show();
+        last?.Close();
+    }
+
+    private void ApplyColors()
+    {
+        var light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is not 0;
+        foreach (var (name, (lightColor, darkColor)) in Palette)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? lightColor : darkColor));
+            brush.Freeze();
+            Resources[name] = brush;
+            // The focus line under text boxes follows the app's accent, not the Windows one, which can be red.
+            if (name == "Accent") Resources["TextControlFocusedBorderBrush"] = Resources["TextControlElevationBorderFocusedBrush"] = Resources["TextControlBorderBrushFocused"] = brush;
+        }
+    }
+}

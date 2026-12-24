@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/ACMail.Core/ACMail.Core.csproj" />
+  <Project Path="src/ACMail.App/ACMail.App.csproj" />
+  <Project Path="tests/ACMail.Tests/ACMail.Tests.csproj" />
+  <Project Path="tools/ApiProbe/ApiProbe.csproj" />
+</Solution>

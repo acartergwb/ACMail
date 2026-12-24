@@ -8,7 +8,7 @@ public enum SyncState { Working, UpToDate, Offline, NeedsSignIn }
 public sealed record SyncStatus(SyncState State, string Text);
 
 /// <summary>
-/// Keeps the local copy current while going easy on the server. Every 30 seconds it asks for
+/// Keeps the local copy current while going easy on the server. Every 30 seconds, or as chosen, it asks for
 /// the newest 50 rows of the inbox. Once an hour it compares the whole list. It downloads the
 /// text of recent mail only; older mail, sent mail and
 /// folders are fetched when someone opens them.
@@ -16,10 +16,20 @@ public sealed record SyncStatus(SyncState State, string Text);
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
-    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id", DirectoryAsked = "directory asked";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
+    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
+    internal const string DirectoryAsked = "directory asked";
+    private static readonly TimeSpan CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
 
     private readonly SemaphoreSlim _askedFor = new(0);
+    private TimeSpan _checkEvery = TimeSpan.FromSeconds(30);
+
+    /// <summary>The time between checks for new mail. A change also checks right away.</summary>
+    public TimeSpan CheckEvery
+    {
+        get => _checkEvery;
+        set { if (value == _checkEvery) return; _checkEvery = value; if (_askedFor.CurrentCount == 0) _askedFor.Release(); }
+    }
+
     private DateTime _lastCompare = DateTime.MinValue;
     // Counts the person's own changes. A list that was asked for before a change, or during
     // one, is out of date by the time it arrives and would undo the change on screen.
@@ -27,6 +37,8 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
+    /// <summary>Unread mail that wasn't there at the last check.</summary>
+    public event Action<IReadOnlyList<MailEntry>>? MailArrived;
 
     /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
     public void Refresh()
@@ -59,15 +71,13 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public async Task SyncOnceAsync(CancellationToken ct)
     {
-        var before = Volatile.Read(ref _changes);
-        var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
-        if (IsCurrent(before) && store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+        var newest = await CheckNewestAsync(ct);
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
             Report(SyncState.Working, "Syncing...");
             var timer = Stopwatch.StartNew();
-            before = Volatile.Read(ref _changes);
+            var before = Volatile.Read(ref _changes);
             var inbox = await WholeInboxAsync(ct);
             if (IsCurrent(before))
             {
@@ -92,6 +102,17 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         var safe = await CheckDownloadingKeepsUnreadAsync(newest, ct);
         await DownloadBodiesAsync(safe, ct);
         Report(SyncState.UpToDate, "Up to date");
+    }
+
+    private async Task<IReadOnlyList<MailEntry>> CheckNewestAsync(CancellationToken ct)
+    {
+        var before = Volatile.Read(ref _changes);
+        var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
+        if (!IsCurrent(before)) return newest;
+        var arrived = store.Arrivals(Folder.Inbox, newest);
+        if (store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+        if (arrived.Count > 0) MailArrived?.Invoke(arrived);
+        return newest;
     }
 
     /// <summary>The person's own folders, as of the last full check.</summary>
@@ -204,9 +225,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             // New mail comes first, even during a long first copy.
             if (timer.Elapsed <= CheckEvery) continue;
             log($"messages: {done} copied, {failed} failed, {timer.ElapsedMilliseconds} ms");
-            var before = Volatile.Read(ref _changes);
-            var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
-            if (IsCurrent(before) && store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+            await CheckNewestAsync(ct);
             timer.Restart();
         }
         if (done + failed > 0) log($"messages: {done} copied, {failed} failed, finished");

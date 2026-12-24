@@ -107,4 +107,7 @@ public class PageTests
     [InlineData("<table border=1><tr><td><img src=\"data:image/png;base64,AA\"></td></tr></table>", true)]
     [InlineData("<table bgcolor=red height=4><tr><td></td></tr></table>", true)]
     public void Empty_boxes_are_left_out(string html, bool kept) => Assert.Equal(kept, Page(html).Html.Contains("<table"));
+
+    [Fact]
+    public void Text_size_is_part_of_the_page() => Assert.Contains("html{zoom:1.2}", MessagePage.Build(new("", "", "", "", "<p>x</p>", "", []), Colors with { Zoom = 1.2 }, false).Html);
 }

@@ -20,7 +20,8 @@ public partial class PeopleBox : UserControl
     public event Action? Changed;
 
     public IReadOnlyList<string> People => _people;
-    public bool HasOutside => _people.Any(IsOutside);
+    public IEnumerable<string> Outside => _people.Where(IsOutside);
+    public bool HasOutside => Outside.Any();
 
     /// <summary>What is typed but isn't an address yet.</summary>
     public string Unfinished => Typed.Text.Trim();

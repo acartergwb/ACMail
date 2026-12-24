@@ -90,6 +90,27 @@ public sealed class MailStore
     public int UnreadCount(Folder folder) => Read(c => Convert.ToInt32(Command(c,
         "SELECT count(*) FROM message WHERE unread = 1 AND id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id)).ExecuteScalar()));
 
+    /// <summary>Unread mail that arrived after a moment, such as when the person last looked.</summary>
+    public int UnreadSince(Folder folder, DateTimeOffset moment) => Read(c => Convert.ToInt32(Command(c,
+        "SELECT count(*) FROM message WHERE unread = 1 AND date > $moment AND id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id), ("$moment", moment.ToUnixTimeMilliseconds())).ExecuteScalar()));
+
+    /// <summary>Which of these are new and unread. None when the list here is empty, since then everything would be.</summary>
+    public IReadOnlyList<MailEntry> Arrivals(Folder folder, IReadOnlyList<MailEntry> newest) => Read(c =>
+    {
+        // Older mail that turns up, such as a message moved back to the inbox, hasn't just arrived.
+        if (Command(c, "SELECT max(date) FROM message WHERE id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id)).ExecuteScalar() is not long last) return (IReadOnlyList<MailEntry>)[];
+        using var known = Command(c, "SELECT 1 FROM message WHERE unid = $unid", ("$unid", ""));
+        return newest.Where(m =>
+        {
+            if (!m.Unread || m.Date.ToUnixTimeMilliseconds() < last) return false;
+            known.Parameters[0].Value = m.Unid;
+            return known.ExecuteScalar() == null;
+        }).ToList();
+    });
+
+    /// <summary>Drops the copy of what is on Domino, to be filled again. Unsent work stays.</summary>
+    public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
+
     public void SetUnread(string unid, bool unread) => Write(c => Run(c, "UPDATE message SET unread = $unread WHERE unid = $unid", ("$unid", unid), ("$unread", unread ? 1 : 0)));
 
     public void SetFlagged(string unid, bool flagged) => Write(c => Run(c, "UPDATE message SET flagged = $flagged WHERE unid = $unid", ("$unid", unid), ("$flagged", flagged ? 1 : 0)));

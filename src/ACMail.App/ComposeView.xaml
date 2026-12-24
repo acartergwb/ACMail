@@ -24,7 +24,7 @@
       <Border x:Name="SubjectLine" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,6,24,6">
         <DockPanel>
           <TextBlock Text="Subject:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
-          <TextBox x:Name="SubjectBox" Style="{StaticResource Bare}" Height="38" FontSize="16" FontWeight="SemiBold" VerticalContentAlignment="Center" MaxLength="900" TextChanged="OnText" SpellCheck.IsEnabled="True" AutomationProperties.Name="Subject"/>
+          <TextBox x:Name="SubjectBox" Style="{StaticResource Bare}" Height="38" FontSize="16" FontWeight="SemiBold" VerticalContentAlignment="Center" MaxLength="900" TextChanged="OnText" AutomationProperties.Name="Subject"/>
         </DockPanel>
       </Border>
       <DockPanel DockPanel.Dock="Bottom" Margin="32,8,24,16">
@@ -47,7 +47,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBox x:Name="Body" Style="{StaticResource Bare}" Padding="30,14,16,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="15" SpellCheck.IsEnabled="True" TextChanged="OnText" AutomationProperties.Name="Message text"/>
+      <TextBox x:Name="Body" Style="{StaticResource Bare}" Padding="30,14,16,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="{DynamicResource MessageSize}" TextChanged="OnText" AutomationProperties.Name="Message text"/>
     </DockPanel>
   </Border>
 </UserControl>

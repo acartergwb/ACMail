@@ -11,10 +11,8 @@ public partial class NewFolderWindow : Window
     public NewFolderWindow(Window owner, Func<string, Task<string?>> create)
     {
         InitializeComponent();
-        (Owner, _create) = (owner, create);
-        var inside = (FrameworkElement)owner.Content;
-        var corner = PresentationSource.FromVisual(owner)!.CompositionTarget.TransformFromDevice.Transform(inside.PointToScreen(new Point()));
-        (Left, Top, Width, Height) = (corner.X, corner.Y, inside.ActualWidth, inside.ActualHeight);
+        _create = create;
+        this.Cover(owner);
         Loaded += (_, _) => FolderName.Focus();
         Closing += (_, e) => e.Cancel = !CancelButton.IsEnabled;
     }

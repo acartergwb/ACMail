@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -5,8 +6,8 @@ using HtmlAgilityPack;
 
 namespace ACMail.Core;
 
-/// <summary>Colors for the page, as CSS values.</summary>
-public sealed record PageColors(string Back, string Text, string Link);
+/// <summary>Colors for the page, as CSS values, and how large it is drawn.</summary>
+public sealed record PageColors(string Back, string Text, string Link, double Zoom = 1);
 
 /// <summary>
 /// A message as a page that is safe to show. The policy is the real protection: it goes out as
@@ -29,7 +30,7 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
             : $"body{{background:{colors.Back};color:{colors.Text}}}body *{{color:inherit!important;font-family:inherit!important}}body font:not([size]),body font[size='2'],body font[size='3']{{font-size:inherit!important}}body a,body a *{{color:{colors.Link}!important}}";
         var html = $$"""
             <!doctype html><html><head><meta charset="utf-8"><title>Message</title>{{styles}}<style>
-            body{margin:0;padding:4px 32px 32px;font:15px/1.6 'Segoe UI Variable Text','Segoe UI',sans-serif;overflow-wrap:anywhere}
+            html{zoom:{{colors.Zoom.ToString(CultureInfo.InvariantCulture)}}}body{margin:0;padding:4px 32px 32px;font:15px/1.6 'Segoe UI Variable Text','Segoe UI',sans-serif;overflow-wrap:anywhere}
             img{max-width:100%;height:auto}.plain{white-space:pre-wrap;max-width:700px}{{look}}
             </style></head><body>{{body}}</body></html>
             """;

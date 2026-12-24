@@ -1,4 +1,3 @@
-<!-- Covers the window it belongs to with a shade. It is a window of its own because the browser that shows messages draws over everything else in the main one. -->
 <Window x:Class="ACMail.App.NewFolderWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

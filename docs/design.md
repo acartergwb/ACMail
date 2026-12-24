@@ -205,8 +205,7 @@ To try an install or update without touching the real app, build with another `A
 | Width | Folders | List and message |
 |---|---|---|
 | 1080 and up | On show | Side by side |
-| 820 to 1080 | In a menu | Side by side |
-| 620 to 820 | On show | One place |
+| 620 to 1080 | On show | One place |
 | 420 to 620 | In a menu | One place |
 
 - The folder menu is a window of its own that borrows the sidebar, because the browser that
@@ -217,11 +216,11 @@ To try an install or update without touching the real app, build with another `A
 - The borders of the sidebar and the list can be dragged, or moved with the arrow keys. The
   widths are kept with the other settings.
 
-## Running by the clock
+## Running in the system tray
 
 - One copy runs for each data folder. Starting ACMail again brings that one forward.
-- Closing the window hides it, unless that is turned off in Settings. Quit is on the icon by
-  the clock. Quitting sends anything still waiting for its undo time.
+- Closing the window hides it, unless that is turned off in Settings. Quit is on the icon in
+  the system tray. Quitting sends anything still waiting for its undo time.
 - Notifications are for unread mail that arrived since the last check, and only while ACMail
   isn't the window in use. The count on the taskbar is unread mail since it last was, not all
   unread mail: many people leave a lot of it.

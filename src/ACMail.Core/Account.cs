@@ -17,9 +17,9 @@ public sealed class DataFolder
 {
     private readonly string _path;
 
-    public DataFolder(string? path = null)
+    public DataFolder(string path)
     {
-        _path = path ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ACMail.Data");
+        _path = path;
         Directory.CreateDirectory(_path);
     }
 
@@ -82,6 +82,14 @@ public sealed class DataFolder
         var server = new Account(account.Server, "", "");
         SaveAccount(server);
         return server;
+    }
+
+    /// <summary>For removing the app: nothing private stays behind. Mail on Domino is not affected.</summary>
+    public void RemoveAll()
+    {
+        if (LoadAccount() is { } account) PasswordStore.Delete(account);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        Directory.Delete(_path, true);
     }
 
     /// <summary>Counts and timings only. Never mail, names, addresses or the server.</summary>

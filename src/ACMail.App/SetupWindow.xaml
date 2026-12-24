@@ -1,7 +1,7 @@
 <Window x:Class="ACMail.App.SetupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ACMail" Width="460" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Title="ACMail" Icon="ACMail.ico" Width="460" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="14">
   <StackPanel Margin="40,32">
     <TextBlock x:Name="Heading" Text="Set up your mail" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>

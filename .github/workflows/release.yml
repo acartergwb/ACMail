@@ -1,0 +1,57 @@
+name: Release
+
+# Makes a release from a version tag on main:
+#     git tag v1.0.0 && git push origin v1.0.0
+# People download Setup.exe once. After that the app updates itself from these releases.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # Creates the release and uploads its files.
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REPO: https://github.com/${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the tag
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "$env:TAG is not a version like v1.2.3" }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw "$env:TAG is not on main" }
+          "VERSION=$($env:TAG.Substring(1))" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: dotnet run --project tests/ACMail.Tests -c Release
+
+      - name: Publish
+        run: dotnet publish src/ACMail.App -c Release -r win-x64 --self-contained -o publish -p:Version=$env:VERSION
+
+      - run: dotnet tool install vpk --version 1.2.161 --global
+
+      # Lets vpk build a small update from the last version. There is none before the first release.
+      - name: Get the last release
+        continue-on-error: true
+        run: vpk download github --repoUrl $env:REPO --token $env:GH_TOKEN
+
+      - name: Pack
+        run: vpk pack --packId ACMail --packTitle ACMail --packVersion $env:VERSION --packDir publish --mainExe ACMail.exe --icon src/ACMail.App/ACMail.ico
+
+      - name: Release
+        run: vpk upload github --repoUrl $env:REPO --publish --releaseName "ACMail $env:VERSION" --tag $env:TAG --token $env:GH_TOKEN

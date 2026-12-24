@@ -86,17 +86,26 @@ public sealed class DominoClient : IDisposable
             MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true")).ToList();
     }
 
-    /// <summary>The person's own folders. This is a slow call for Domino, so ask rarely.</summary>
-    public async Task<IReadOnlyList<Folder>> FoldersAsync(CancellationToken ct = default) =>
-        (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>()
+    /// <summary>The person's own folders, and the id to use for moving mail to the inbox. This is a slow call for Domino, so ask rarely.</summary>
+    public async Task<(string InboxId, IReadOnlyList<Folder> Own)> FoldersAsync(CancellationToken ct = default)
+    {
+        var folders = (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>()
+            .Where(l => Text(l["isFolder"]) == "true" && Text(l["FolderId"]) != "" && Text(l["View"]) != "").ToList();
+        return (Text(folders.FirstOrDefault(l => Text(l["View"]).Contains("($Inbox)"))?["FolderId"]),
             // Names in parentheses are Domino's own views.
-            .Where(l => Text(l["isFolder"]) == "true" && Text(l["FolderId"]) != "" && Text(l["View"]) is { Length: > 0 } view && view[0] != '(')
-            .Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList();
+            folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList());
+    }
 
-    public async Task SetUnreadAsync(string unid, bool unread, CancellationToken ct = default)
+    public Task SetUnreadAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "unreadOn" : "unreadOff", unid, ct);
+    public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "quickFlagOn" : "quickFlagOff", unid, ct);
+    /// <summary>Moves a message to Domino's trash, or back out of it.</summary>
+    public Task SetDeletedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "softDeleteOn" : "softDeleteOff", unid, ct);
+    public Task MoveAsync(string unid, string folderId, CancellationToken ct = default) => ChangeAsync($"messages/{Uri.EscapeDataString(folderId)}", "move", unid, ct);
+
+    private async Task ChangeAsync(string path, string change, string unid, CancellationToken ct)
     {
         if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
-        await SendAsync(HttpMethod.Patch, Pim + "messages", "application/json", ct, new JsonObject { [unread ? "unreadOn" : "unreadOff"] = new JsonArray(unid) });
+        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, new JsonObject { [change] = new JsonArray(unid) });
     }
 
     public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
@@ -117,7 +126,7 @@ public sealed class DominoClient : IDisposable
         if (MessageParser.HasSender(document)) return MessageParser.FromDocument(document);
         // Mail from outside keeps its headers in the original MIME, not in the document.
         var mime = await SendAsync(HttpMethod.Get, $"{Pim}message/{unid}/mime", "text/plain", ct);
-        return MessageParser.FromMime(mime) ?? MessageParser.FromDocument(document);
+        return MessageParser.FromMime(mime) is { } content ? content with { Flagged = MessageParser.IsFlagged(document) } : MessageParser.FromDocument(document);
     }
 
     private async Task<JsonNode?> JsonAsync(string path, CancellationToken ct) =>

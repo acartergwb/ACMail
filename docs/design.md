@@ -57,8 +57,9 @@ database, and a background sync keeps that database current.
    Nothing else runs on a timer.
 3. Text: the newest 200 messages are downloaded, three at a time. Older ones are downloaded
    when they are opened, then kept.
-4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
-   when offline, and put it back with a message if Domino refuses.
+4. Actions (read, flag, move, delete): change the local copy, call Domino at once, and put
+   it back with a message if that fails. A list that was asked for before an action finished
+   is ignored, because it would undo the action on screen. Nothing is queued while offline yet.
 5. Search: SQLite full-text index. Subject, sender and preview cover the whole inbox. Full
    text covers the messages that have been downloaded.
 
@@ -112,7 +113,7 @@ Versions of the API differ, so the app checks what a server supports instead of 
 | Newest first, in pages | `GET /inbox?column=$70&direction=des&count=50&skip=0` | Works, 130 to 160 ms for 50. `direction` without `column` is ignored |
 | The whole inbox list | `GET /inbox?count=10000` | Works, about 1 second and 2 MB |
 | Open a message | `GET /message/{unid}` | 60 to 90 ms; five at once in about 160 ms |
-| Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms |
+| Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms. A flagged message gains `FollowUpStatus` and `quickFlagStatus` |
 | Delete and undo | `PATCH /messages` with `softDeleteOn`, `softDeleteOff` | Works. Undo puts the message back in the inbox |
 | Drafts on the server | `GET /drafts` | Listing works |
 | Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
@@ -171,6 +172,7 @@ The repo is public, so the app reads releases without signing in and carries no 
    with a list, search and message text.
 2. Done: the reading screen, with formatted mail, the New group, sent mail, folders, saving
    attachments, and marking mail read or unread.
-3. Flag, move and delete, with undo.
+3. Done: flag, move and delete, with undo for 10 seconds (Ctrl+Z). The Flagged list holds
+   flags set here, and flags set in Notes on messages whose text has been downloaded.
 4. Writing: reply, new message, attachments, drafts, undo send. Test non-ASCII text through MIME first.
 5. Installer and updates.

@@ -4,7 +4,7 @@ A fast Windows mail app for HCL Domino, written in C# / .NET 10. It talks to Dom
 through the Domino REST API and updates itself from GitHub Releases.
 
 Status: early. It signs in, shows your inbox, sent mail and folders, searches them, saves
-attachments, and marks mail read or unread. It cannot send, move or delete mail yet.
+attachments, and marks, flags, moves and deletes mail with undo. It cannot send mail yet.
 The plan is in [docs/design.md](docs/design.md).
 
 You need a Domino server with the REST API and its PIM module turned on. ACMail asks for

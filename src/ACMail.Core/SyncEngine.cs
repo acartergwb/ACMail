@@ -11,15 +11,18 @@ public sealed record SyncStatus(SyncState State, string Text);
 /// Keeps the local copy current while going easy on the server. Every 30 seconds it asks for
 /// the newest 50 rows of the inbox. Once an hour it compares the whole list. It downloads the
 /// text of recent mail only; older mail, sent mail and
-/// folders are fetched when someone opens them. It only reads.
+/// folders are fetched when someone opens them.
 /// </summary>
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
-    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders";
+    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1);
 
     private DateTime _lastCompare = DateTime.MinValue;
+    // Counts the person's own changes. A list that was asked for before a change, or during
+    // one, is out of date by the time it arrives and would undo the change on screen.
+    private int _changes, _changing;
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
@@ -47,17 +50,24 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public async Task SyncOnceAsync(CancellationToken ct)
     {
+        var before = Volatile.Read(ref _changes);
         var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
-        if (store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+        if (IsCurrent(before) && store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
             Report(SyncState.Working, store.Count(Folder.Inbox) <= NewestCount ? "Getting your mail list" : "Checking for changes");
             var timer = Stopwatch.StartNew();
+            before = Volatile.Read(ref _changes);
             var inbox = await WholeInboxAsync(ct);
-            if (store.Replace(Folder.Inbox, inbox)) MailChanged?.Invoke();
-            _lastCompare = DateTime.UtcNow;
-            store.SetFact(FolderList, JsonSerializer.Serialize(await domino.FoldersAsync(ct)));
+            if (IsCurrent(before))
+            {
+                if (store.Replace(Folder.Inbox, inbox)) MailChanged?.Invoke();
+                _lastCompare = DateTime.UtcNow;
+            }
+            var (inboxId, own) = await domino.FoldersAsync(ct);
+            store.SetFact(InboxId, inboxId);
+            store.SetFact(FolderList, JsonSerializer.Serialize(own));
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }
@@ -73,7 +83,9 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// <summary>Fetches part of a list that isn't kept current on its own. False when there is no older mail left in it.</summary>
     public async Task<bool> FetchListAsync(Folder folder, int skip, int count, CancellationToken ct)
     {
+        var before = Volatile.Read(ref _changes);
         var page = await domino.ListAsync(folder, skip, count, ct);
+        if (!IsCurrent(before)) return page.Count == count;
         if (skip > 0) store.Add(folder, page);
         else if (page.Count == count) store.ReplaceNewest(folder, page);
         else store.Replace(folder, page);
@@ -130,10 +142,60 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             });
             MailChanged?.Invoke();
             // New mail comes first, even during a long first copy.
-            if (timer.Elapsed > CheckEvery) { log($"messages: {done} copied, {failed} failed, {timer.ElapsedMilliseconds} ms"); if (store.ReplaceNewest(Folder.Inbox, await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct))) MailChanged?.Invoke(); timer.Restart(); }
+            if (timer.Elapsed <= CheckEvery) continue;
+            log($"messages: {done} copied, {failed} failed, {timer.ElapsedMilliseconds} ms");
+            var before = Volatile.Read(ref _changes);
+            var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
+            if (IsCurrent(before) && store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+            timer.Restart();
         }
         if (done + failed > 0) log($"messages: {done} copied, {failed} failed, finished");
     }
+
+    public Task SetUnreadAsync(string unid, bool on, CancellationToken ct) =>
+        ChangeAsync(() => store.SetUnread(unid, on), () => domino.SetUnreadAsync(unid, on, ct), () => store.SetUnread(unid, !on));
+
+    public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct) =>
+        ChangeAsync(() => store.SetFlagged(unid, on), () => domino.SetFlaggedAsync(unid, on, ct), () => store.SetFlagged(unid, !on));
+
+    public Task MoveAsync(string unid, Folder from, Folder to, CancellationToken ct)
+    {
+        var id = to == Folder.Inbox ? store.Fact(InboxId) : to.Id;
+        if (string.IsNullOrEmpty(id)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
+        return ChangeAsync(() => store.Move(unid, from, to), () => domino.MoveAsync(unid, id, ct), () => store.Move(unid, to, from));
+    }
+
+    public Task DeleteAsync(string unid, Folder from, CancellationToken ct) =>
+        ChangeAsync(() => store.Delete(unid, from), () => domino.SetDeletedAsync(unid, true, ct), () => store.Restore(unid, from));
+
+    public Task RestoreAsync(string unid, Folder to, CancellationToken ct) =>
+        ChangeAsync(() => store.Restore(unid, to), () => domino.SetDeletedAsync(unid, false, ct), () => store.Delete(unid, to));
+
+    /// <summary>Changes the local copy at once, then Domino, and puts the local copy back if Domino can't do it.</summary>
+    private async Task ChangeAsync(Action here, Func<Task> there, Action back)
+    {
+        Interlocked.Increment(ref _changing);
+        Interlocked.Increment(ref _changes);
+        try
+        {
+            here();
+            MailChanged?.Invoke();
+            await there();
+        }
+        catch
+        {
+            back();
+            MailChanged?.Invoke();
+            throw;
+        }
+        finally
+        {
+            Interlocked.Increment(ref _changes);
+            Interlocked.Decrement(ref _changing);
+        }
+    }
+
+    private bool IsCurrent(int before) => Volatile.Read(ref _changing) == 0 && Volatile.Read(ref _changes) == before;
 
     private void Report(SyncState state, string text) => StatusChanged?.Invoke(new SyncStatus(state, text));
 }

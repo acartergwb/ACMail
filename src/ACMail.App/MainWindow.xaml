@@ -13,6 +13,7 @@
   </Window.InputBindings>
   <Window.CommandBindings>
     <CommandBinding Command="ApplicationCommands.Find" Executed="OnFind"/>
+    <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
   </Window.CommandBindings>
   <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
@@ -76,12 +77,14 @@
               <StackPanel>
                 <DockPanel>
                   <TextBlock x:Name="Time" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="8,0,0,0" Text="{Binding Message.Date, Converter={StaticResource MailTime}}"/>
+                  <TextBlock x:Name="FlagMark" DockPanel.Dock="Right" Text="Flagged" Foreground="{DynamicResource Accent}" FontSize="13" Margin="8,0,0,0" Visibility="Collapsed"/>
                   <TextBlock x:Name="Sender" Text="{Binding Message.Sender}" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <TextBlock x:Name="Subject" Text="{Binding Message.Subject}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding Message.Preview}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
               </StackPanel>
               <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Message.Flagged}" Value="True"><Setter TargetName="FlagMark" Property="Visibility" Value="Visible"/></DataTrigger>
                 <DataTrigger Binding="{Binding Message.Unread}" Value="True">
                   <Setter TargetName="Sender" Property="FontWeight" Value="Bold"/>
                   <Setter TargetName="Subject" Property="FontWeight" Value="Bold"/>
@@ -98,7 +101,24 @@
     <Grid Grid.Row="1" Grid.Column="2" Background="{DynamicResource Surface}">
       <DockPanel x:Name="Reader" Visibility="Hidden">
         <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,10">
-          <Button x:Name="UnreadButton" Content="Mark unread" Click="OnToggleUnread" HorizontalAlignment="Left" ToolTip="U"/>
+          <StackPanel Orientation="Horizontal">
+            <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="0,0,6,0"/></Style></StackPanel.Resources>
+            <Button x:Name="FlagButton" Content="Flag" Click="OnToggleFlag" ToolTip="S"/>
+            <Button x:Name="MoveButton" Content="Move" Click="OnMove" ToolTip="M"/>
+            <Button x:Name="UnreadButton" Content="Mark unread" Click="OnToggleUnread" ToolTip="U"/>
+            <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" ToolTip="Del"/>
+          </StackPanel>
+        </Border>
+        <Border x:Name="MoveBar" DockPanel.Dock="Top" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,8" Visibility="Collapsed">
+          <DockPanel>
+            <TextBlock x:Name="MoveText" Text="Move to" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+              <ItemsControl x:Name="Places">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate><Button Content="{Binding Name}" Click="OnPlace" Margin="0,2,6,2" MaxWidth="260"/></DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
         </Border>
         <StackPanel DockPanel.Dock="Top" Margin="32,24,32,16">
           <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
@@ -127,5 +147,13 @@
       </DockPanel>
       <TextBlock x:Name="ReaderNote" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Pick a message to read it here."/>
     </Grid>
+
+    <!-- Over the lists, not the message: the browser draws on top of everything. -->
+    <Border x:Name="Toast" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16" Background="{DynamicResource Text}" CornerRadius="8" Padding="16,8,8,8" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="ToastText" Foreground="{DynamicResource Surface}" VerticalAlignment="Center" Margin="0,0,16,0" AutomationProperties.LiveSetting="Assertive"/>
+        <Button x:Name="UndoButton" Content="Undo" Command="ApplicationCommands.Undo" Style="{StaticResource Primary}" Height="32" Width="72" ToolTip="Ctrl+Z"/>
+      </StackPanel>
+    </Border>
   </Grid>
 </Window>

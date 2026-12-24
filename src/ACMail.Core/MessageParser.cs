@@ -8,7 +8,7 @@ using MimeKit;
 namespace ACMail.Core;
 
 /// <summary>A message's body and people. <see cref="Html"/> is untrusted.</summary>
-public sealed record MessageContent(string From, string To, string Cc, string MessageId, string Html, string Text, IReadOnlyList<string> Attachments);
+public sealed record MessageContent(string From, string To, string Cc, string MessageId, string Html, string Text, IReadOnlyList<string> Attachments, bool Flagged = false);
 
 /// <summary>
 /// Turns what Domino stores into something readable. Notes mail is a document with HTML in
@@ -20,6 +20,9 @@ public static partial class MessageParser
     private const int MaxPictures = 5_000_000;
 
     public static bool HasSender(JsonObject document) => First(document, "INetFrom", "From") != "";
+
+    /// <summary>Notes adds these fields when a message is flagged for follow up.</summary>
+    public static bool IsFlagged(JsonObject document) => First(document, "FollowUpStatus", "quickFlagStatus") is not ("" or "0");
 
     public static MessageContent FromDocument(JsonObject document)
     {
@@ -39,7 +42,7 @@ public static partial class MessageParser
             attachments = NotesFile().Matches(body).Select(m => Uri.UnescapeDataString(m.Groups[1].Value)).Distinct().ToList();
         }
         return new MessageContent(DisplayName(First(document, "INetFrom", "From")), First(document, "InetSendTo", "SendTo"), First(document, "InetCopyTo", "CopyTo"),
-            First(document, "$MessageID"), html, text, attachments);
+            First(document, "$MessageID"), html, text, attachments, IsFlagged(document));
     }
 
     /// <summary>Null when there is nothing to read: Domino answers with no bytes for some mail.</summary>

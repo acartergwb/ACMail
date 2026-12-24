@@ -86,7 +86,6 @@
         </Button>
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
-      <Button x:Name="UpdateButton" DockPanel.Dock="Bottom" Content="Restart to update" Click="OnUpdate" Style="{StaticResource Outlined}" BorderBrush="{DynamicResource Accent}" Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
       <Grid>
         <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
@@ -106,10 +105,7 @@
       <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
       <DockPanel x:Name="SearchLine" Margin="13,0,12,0" VerticalAlignment="Center">
         <Button x:Name="MenuButton" Click="OnMenu" ToolTip="Folders" AutomationProperties.Name="Folders" Style="{StaticResource IconOnly}" Width="32" Height="36" Margin="0,0,6,0" Visibility="Collapsed">
-          <Grid>
-            <local:Icon Data="{StaticResource IconMenu}" Width="20" Height="20"/>
-            <Ellipse x:Name="MenuDot" Width="8" Height="8" Fill="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0" Visibility="{Binding Visibility, ElementName=UpdateButton}"/>
-          </Grid>
+          <local:Icon Data="{StaticResource IconMenu}" Width="20" Height="20"/>
         </Button>
         <Button x:Name="ShortNewButton" DockPanel.Dock="Right" Click="OnShortNew" ToolTip="New message (Ctrl+N)" AutomationProperties.Name="New message" Style="{StaticResource Primary}" Width="74" Height="36" Margin="6,0,0,0" Visibility="Collapsed">
           <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="New"/></StackPanel>
@@ -117,6 +113,7 @@
         <Border Height="36" CornerRadius="8" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
           <DockPanel>
             <local:Icon Data="{StaticResource IconSearch}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="11,0,0,0"/>
+            <Button x:Name="FilterButton" DockPanel.Dock="Right" Click="OnFilter" ToolTip="Filter and sort" AutomationProperties.Name="Filter and sort" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0"><local:Icon x:Name="FilterIcon" Data="{StaticResource IconFilter}" Width="16" Height="16" Foreground="{DynamicResource Second}"/></Button>
             <Button x:Name="ClearSearch" DockPanel.Dock="Right" Click="OnClearSearch" ToolTip="Clear search" AutomationProperties.Name="Clear search" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0" Visibility="Collapsed"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14" Foreground="{DynamicResource Second}"/></Button>
             <Grid>
               <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
@@ -130,6 +127,10 @@
       </DockPanel>
       <DockPanel Grid.Row="1" Margin="1,0,5,0">
         <TextBlock x:Name="FolderName" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="31,0,16,6" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+        <DockPanel x:Name="FilterLine" DockPanel.Dock="Top" Margin="31,0,12,4" Visibility="Collapsed">
+          <Button DockPanel.Dock="Right" Content="Clear" Click="OnClearFilter" Style="{StaticResource Flat}" Height="26" Padding="8,0" FontSize="13" Foreground="{DynamicResource Accent}" AutomationProperties.Name="Clear filter"/>
+          <TextBlock x:Name="FilterText" Style="{StaticResource Quiet}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
         <TextBlock x:Name="SearchNote" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="16,0,16,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <Grid>
         <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
@@ -147,10 +148,11 @@
                   <ControlTemplate TargetType="ListBoxItem">
                     <StackPanel>
                       <TextBlock x:Name="Heading" Text="{Binding Heading}" Style="{StaticResource Quiet}" FontWeight="SemiBold" Margin="25,10,0,4"/>
-                      <Border x:Name="Back" CornerRadius="8" Padding="0,7,9,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+                      <Border x:Name="Line" Height="1" Margin="25,0,10,0" Background="{DynamicResource Line}" Visibility="Collapsed"/>
+                    <Border x:Name="Back" CornerRadius="8" Padding="0,7,9,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
                     </StackPanel>
                     <ControlTemplate.Triggers>
-                      <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/><Setter TargetName="Line" Property="Visibility" Value="Visible"/></DataTrigger>
                       <DataTrigger Binding="{Binding Heading}" Value="New"><Setter TargetName="Heading" Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger>
                       <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                       <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
@@ -225,9 +227,6 @@
           <StackPanel DockPanel.Dock="Top" Margin="{DynamicResource PadReader}">
             <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
             <DockPanel Margin="0,16,0,0">
-              <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource AccentBack}" VerticalAlignment="Top" Margin="0,0,12,0">
-                <TextBlock x:Name="ReadInitials" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Border>
               <TextBlock x:Name="ReadDate" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
               <StackPanel>
                 <TextBlock x:Name="ReadFrom" FontSize="17" TextTrimming="CharacterEllipsis"/>

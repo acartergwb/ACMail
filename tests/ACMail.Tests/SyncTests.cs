@@ -365,4 +365,61 @@ public sealed class SyncTests : IDisposable
         domino.UsePassword("right");
         Assert.Equal("sam@company.example", await domino.SignInAsync(Ct));
     }
+
+    [Fact]
+    public async Task Groups_and_people_at_related_companies_are_suggested_but_private_addresses_are_not()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("branches@company.example", Assert.Single(_store.People("all b", 8)).Address);
+        Assert.Equal("Pat Moss", Assert.Single(_store.People("pmoss", 8)).Name);
+        Assert.Equal("help@sisterco.example", Assert.Single(_store.People("help", 8)).Name);
+        Assert.Empty(_store.People("private", 8));
+        Assert.Equal("dana@company.example", _store.AddressOf("dana q ruiz"));
+        Assert.Null(_store.AddressOf("Everyone"));
+        // Once real mail gives a name, it wins.
+        _store.SaveContent(5.ToString("X32"), _store.Content(5.ToString("X32"))! with { FromAddress = "Pat J. Moss <pmoss@sisterco.example>" });
+        _store.SaveDirectory(new([new("Dana Ruiz", "dana@company.example")], [new("Pat Moss", "pmoss@sisterco.example")]));
+        Assert.Equal("Pat J. Moss", Assert.Single(_store.People("pmoss", 8)).Name);
+    }
+
+    [Fact]
+    public async Task People_known_by_name_get_their_address_back()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var content = _store.WithAddresses(_store.Content(5.ToString("X32"))! with { To = "\"All Branches\":;, \"Everyone\":;, lee@company.example", Cc = "\"Dana Q Ruiz\":;" });
+        Assert.Equal(["All Branches|branches@company.example", "Everyone|", "|lee@company.example"], MessageParser.Names(content.To).Select(p => p.Name + "|" + p.Address));
+        Assert.Equal("dana@company.example", Assert.Single(MessageParser.Names(content.Cc)).Address);
+    }
+
+    [Fact]
+    public async Task Lists_can_be_filtered_and_sorted()
+    {
+        foreach (var m in _domino.Inbox) m.Unread = false;
+        foreach (var n in new[] { 10, 20, 30 }) _domino.Inbox[n].Unread = true;
+        await _sync.SyncOnceAsync(Ct);
+        string[] Shown(MailFilter filter, string? keep = null) => _store.List(Folder.Inbox, 0, 200, filter, keep).Select(m => m.Unid).ToArray();
+        string Id(int n) => _domino.Inbox[n].Unid;
+        await _sync.SetFlaggedAsync(Id(30), true, Ct);
+        Assert.Equal(3, Shown(new(Unread: true)).Length);
+        Assert.Equal([Id(30)], Shown(new(Unread: true, Flagged: true)));
+        await _sync.SetUnreadAsync(Id(10), false, Ct);
+        Assert.Contains(Id(10), Shown(new(Unread: true), Id(10)));
+        Assert.DoesNotContain(Id(10), Shown(new(Unread: true)));
+        Assert.Equal(Shown(MailFilter.None).Reverse(), Shown(new(Sort: MailSort.Oldest)));
+        var subjects = _store.List(Folder.Inbox, 0, 200, new(Sort: MailSort.Subject)).Select(m => m.Subject).ToList();
+        Assert.Equal(subjects.Order(StringComparer.OrdinalIgnoreCase), subjects);
+        Assert.Equal(2, _store.Search("subject", 0, 200, new(Unread: true)).Count);
+    }
+
+    [Fact]
+    public void Files_are_known_from_the_list_until_the_message_is_downloaded()
+    {
+        MailEntry entry = new(new('A', 32), "One", "Dana", DateTimeOffset.UtcNow, "", false, true);
+        _store.Replace(Folder.Inbox, [entry]);
+        Assert.True(Assert.Single(_store.List(Folder.Inbox, 0, 9, new(Files: true))).HasFiles);
+        _store.Add(Folder.Inbox, [entry with { HasFiles = null }]);
+        Assert.Single(_store.List(Folder.Inbox, 0, 9, new(Files: true)));
+        _store.SaveContent(entry.Unid, new("Dana", "", "", "", "", "x", []));
+        Assert.Empty(_store.List(Folder.Inbox, 0, 9, new(Files: true)));
+    }
 }

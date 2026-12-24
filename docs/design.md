@@ -198,6 +198,20 @@ To try an install or update without touching the real app, build with another `A
   automatically.
 - Installers are unsigned, so SmartScreen may warn on first install.
 
+## Names, groups and lists
+
+- Messages are read from `rawitem/`, which has the names people were written to by. `message/`
+  puts an address in place of each one, and "." for a group that has none.
+- Group names and addresses come from the directory, with the people. People at related
+  companies often have no record there but are members of groups, so they are taken from those.
+  Groups also hold private addresses, so an address counts only when its domain matches a Notes
+  organization that has members too.
+- The filter works on whole lists. The inbox is always here in full. Another folder is fetched
+  in full when a filter or another order is chosen. Whether a message has files comes from the
+  list until the message itself is downloaded.
+- "Restart to update" is a small window that keeps its place in the title bar, since Windows
+  draws the title bar and takes no buttons in it. Settings has the same button for the keyboard.
+
 ## Window sizes
 
 `MainWindow.Layout.cs` fits the window to its width. Mockups are in `docs/mockups/sizes.png`.

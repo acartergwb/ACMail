@@ -20,7 +20,7 @@ public sealed record Folder(string Id, string Name)
 }
 
 /// <summary>One row of a mail list.</summary>
-public sealed record MailEntry(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
+public sealed record MailEntry(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool? HasFiles = null);
 
 /// <summary>
 /// The calls ACMail makes to the Domino REST API. The token lives in this object only.
@@ -32,6 +32,8 @@ public sealed class DominoClient : IDisposable
     private const string Pim = "api/pim-v1/";
     private const string Directory = "directory";
     private const int MaxPeople = 5000;
+    /// <summary>The number of the paper clip among the pictures Notes shows in a list.</summary>
+    private const string ClipPicture = "5";
     private const string TrashView = "($SoftDeletions)";
     private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
 
@@ -96,7 +98,9 @@ public sealed class DominoClient : IDisposable
         if (json is not JsonArray rows) throw new DominoException(DominoProblem.NotDomino, "Domino sent a mail list ACMail can't read.");
         return rows.OfType<JsonObject>().Where(r => IsUnid(Text(r["@unid"]))).Select(r => new MailEntry(
             Text(r["@unid"]).ToUpperInvariant(), Text(r[subject]), mine ? "To " + Names(r[person] ?? r["AltWho"]) : Names(r[person]),
-            MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true")).ToList();
+            MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true",
+            // Sent mail and drafts don't say.
+            r["$97"] is { } picture ? Text(picture) == ClipPicture : null)).ToList();
     }
 
     /// <summary>The person's own folders, and the id to use for moving mail to the inbox. This is a slow call for Domino, so ask rarely.</summary>
@@ -110,22 +114,22 @@ public sealed class DominoClient : IDisposable
     }
 
     /// <summary>
-    /// Everyone in the company directory, or null when this server or person may not read it.
+    /// The people and groups in the company directory, or null when this server or person may not read it.
     /// The directory needs a sign-in of its own. A refusal there says nothing about the password.
     /// </summary>
-    public async Task<IReadOnlyList<Person>?> PeopleAsync(CancellationToken ct = default)
+    public async Task<AddressBook?> PeopleAsync(CancellationToken ct = default)
     {
         await TokenAsync(null, ct); // Never tried with a password that hasn't just worked.
         var (status, body) = await PostAsync("api/v1/auth", null, new JsonObject { ["username"] = _user, ["password"] = _password, ["scope"] = Directory });
         if ((int)status is < 200 or >= 300 || Text((Parse(body) as JsonObject)?["bearer"]) is not { Length: > 0 } token) return null;
-        (status, body) = await PostAsync($"api/v1/query?dataSource={Directory}&action=execute&count={MaxPeople}", token, new JsonObject { ["query"] = "Form = 'Person'", ["mode"] = "default" });
-        if ((int)status is < 200 or >= 300 || Parse(body) is not JsonArray rows) return null;
-        return rows.OfType<JsonObject>().Select(r =>
+        if (await RowsAsync("Person") is not { } rows) return null;
+        return AddressBook.From(rows, await RowsAsync("Group") ?? []);
+
+        async Task<List<JsonObject>?> RowsAsync(string form)
         {
-            var name = $"{Text(r["FirstName"])} {Text(r["LastName"])}".Trim();
-            if (name == "") name = MessageParser.DisplayName(Text(r["FullName"] is JsonArray all ? all.FirstOrDefault() : r["FullName"]));
-            return new Person(name, OutgoingMail.BareAddress(Text(r["InternetAddress"])), Text(r["ShortName"]).Replace(",", ""));
-        }).Where(p => p.Name != "" && OutgoingMail.Address(p.Address) != null).ToList();
+            var (status, body) = await PostAsync($"api/v1/query?dataSource={Directory}&action=execute&count={MaxPeople}", token, new JsonObject { ["query"] = $"Form = '{form}'", ["mode"] = "default" });
+            return (int)status is >= 200 and < 300 && Parse(body) is JsonArray rows ? rows.OfType<JsonObject>().ToList() : null;
+        }
 
         async Task<(HttpStatusCode, byte[])> PostAsync(string path, string? token, JsonObject json)
         {
@@ -196,7 +200,8 @@ public sealed class DominoClient : IDisposable
     public async Task<MessageContent> MessageAsync(string unid, CancellationToken ct = default)
     {
         if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
-        var document = await JsonAsync($"{Pim}message/{unid}", ct) as JsonObject
+        // Not "message/", which has an address in place of every name, and "." for a group without one.
+        var document = await JsonAsync($"{Pim}rawitem/{unid}", ct) as JsonObject
             ?? throw new DominoException(DominoProblem.NotDomino, "Domino sent a message ACMail can't read.");
         if (MessageParser.HasSender(document)) return MessageParser.FromDocument(document);
         // Mail from outside keeps its headers in the original MIME, not in the document.

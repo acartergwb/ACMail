@@ -184,6 +184,7 @@ public partial class MainWindow
     private void Discard()
     {
         if (_compose == null) return;
+        if ((_compose.IsChanged || _draftId != 0 || _draftUnid != null) && !ConfirmWindow.Ask(this, "Discard this message?", "What you wrote is deleted.", "Discard")) return;
         var (mail, isReply, id, unid, changed) = (_compose.Current, _isReply, _draftId, _draftUnid, _compose.IsChanged || _draftId != 0 || _draftUnid != null);
         HideCompose();
         if (id != 0) _store.RemoveDraft(id);

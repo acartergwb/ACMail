@@ -208,7 +208,7 @@ To try an install or update without touching the real app, build with another `A
   organization that has members too.
 - Ctrl, Shift and Ctrl+A pick several messages, and a bar over the list acts on all of them.
   Domino is sent up to 100 at a time. If one part fails, only the messages Domino hasn't
-  changed are put back. Undo touches only what changed. Deleting several asks first.
+  changed are put back. Undo touches only what changed. Every delete asks first.
 - Deleting a folder first moves all of its mail, by Domino's list, to the inbox. Domino would
   leave it in no folder, where ACMail never shows it. If any of it can't be moved, or the folder
   has folders inside it, the folder stays.

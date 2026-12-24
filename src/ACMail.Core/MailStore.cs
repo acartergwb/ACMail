@@ -5,6 +5,11 @@ namespace ACMail.Core;
 
 public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool Flagged);
 
+public sealed record Person(string Name, string Address);
+
+/// <summary>A message being written. <see cref="Unid"/> is set once a copy is on Domino.</summary>
+public sealed record Draft(long Id, string? Unid, OutgoingMail Mail, DateTimeOffset Changed);
+
 /// <summary>The local copy of the mail: one encrypted SQLite file with a full-text index. Safe to use from several threads.</summary>
 public sealed class MailStore
 {
@@ -12,10 +17,8 @@ public sealed class MailStore
     private const int MaxFailures = 3;
 
     /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
-    private const int Version = 3;
+    private const int Version = 4;
 
-    /// <summary>Mail deleted here, kept until the next start so a delete can be undone.</summary>
-    private static readonly Folder Deleted = new("deleted", "Deleted");
     /// <summary>Not a list on Domino: every message known to be flagged.</summary>
     public static readonly Folder Flagged = new("flagged", "Flagged");
 
@@ -28,7 +31,7 @@ public sealed class MailStore
         _connection = new SqliteConnectionStringBuilder { DataSource = file, Password = "raw:" + Convert.ToHexString(key) }.ToString();
         using var c = Open();
         if (Convert.ToInt32(Command(c, "PRAGMA user_version").ExecuteScalar()) != Version)
-            Run(c, "DROP TABLE IF EXISTS message; DROP TABLE IF EXISTS message_words; DROP TABLE IF EXISTS place; DROP TABLE IF EXISTS fact;");
+            Run(c, "DROP TABLE IF EXISTS message; DROP TABLE IF EXISTS message_words; DROP TABLE IF EXISTS place; DROP TABLE IF EXISTS fact; DROP TABLE IF EXISTS person;");
         Run(c, $"""
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS message (
@@ -36,22 +39,25 @@ public sealed class MailStore
                 unid TEXT NOT NULL UNIQUE,
                 subject TEXT NOT NULL, sender TEXT NOT NULL, date INTEGER NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL, flagged INTEGER NOT NULL DEFAULT 0,
                 has_body INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
-                sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT);
+                sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT, from_address TEXT, bcc TEXT);
             CREATE INDEX IF NOT EXISTS message_date ON message (date DESC, id DESC);
             -- Which lists a message is in. One message can be in several.
             CREATE TABLE IF NOT EXISTS place (folder TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (folder, id)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS place_id ON place (id);
             CREATE VIRTUAL TABLE IF NOT EXISTS message_words USING fts5(subject, people, body);
+            CREATE TABLE IF NOT EXISTS person (address TEXT PRIMARY KEY, name TEXT NOT NULL, seen INTEGER NOT NULL);
+            -- Unsent work, not a copy of anything on Domino. Never dropped when Version changes.
+            CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY AUTOINCREMENT, unid TEXT, mail TEXT NOT NULL, changed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             PRAGMA user_version = {Version};
-            DELETE FROM place WHERE folder = '{Deleted.Id}';
+            DELETE FROM place WHERE folder = '{Folder.Trash.Id}';
             """);
         DropLost(c);
     }
 
     public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, """
         SELECT unid, subject, sender, date, preview, unread, flagged FROM message
-        WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'deleted'))
+        WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash'))
         ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
         """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
 
@@ -61,15 +67,15 @@ public sealed class MailStore
         var words = typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).Select(w => $"\"{w.Replace("\"", "\"\"")}\"*").ToList();
         return words.Count == 0 ? [] : Read(c => Rows(c, """
             SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread, m.flagged FROM message_words w JOIN message m ON m.id = w.rowid
-            WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'deleted') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
+            WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'trash') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
             """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip)));
     }
 
     public MessageContent? Content(string unid) => Read(c =>
     {
-        using var command = Command(c, "SELECT sender, sent_to, cc, message_id, html, text, attachments, flagged FROM message WHERE unid = $unid AND has_body = 1", ("$unid", unid));
+        using var command = Command(c, "SELECT sender, sent_to, cc, message_id, html, text, attachments, flagged, from_address, bcc FROM message WHERE unid = $unid AND has_body = 1", ("$unid", unid));
         using var r = command.ExecuteReader();
-        return r.Read() ? new MessageContent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), JsonSerializer.Deserialize<List<string>>(r.GetString(6))!, r.GetInt32(7) != 0) : null;
+        return r.Read() ? new MessageContent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), JsonSerializer.Deserialize<List<string>>(r.GetString(6))!, r.GetInt32(7) != 0, r.GetString(8), r.GetString(9)) : null;
     });
 
     public int Count(Folder folder) => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM place WHERE folder = $folder", ("$folder", folder.Id)).ExecuteScalar()));
@@ -96,8 +102,8 @@ public sealed class MailStore
         return Run(c, "DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid)", ("$from", from.Id), ("$unid", unid));
     });
 
-    public void Delete(string unid, Folder from) => Move(unid, from, Deleted);
-    public void Restore(string unid, Folder to) => Move(unid, Deleted, to);
+    public void Delete(string unid, Folder from) => Move(unid, from, Folder.Trash);
+    public void Restore(string unid, Folder to) => Move(unid, Folder.Trash, to);
 
     /// <summary>Makes a local list match the whole of Domino's, dropping mail that is no longer in it. True when anything changed.</summary>
     public bool Replace(Folder folder, IReadOnlyCollection<MailEntry> all) => Write(c =>
@@ -175,13 +181,47 @@ public sealed class MailStore
     public void SaveContent(string unid, MessageContent content) => Write(c =>
     {
         // The sender shown in the list stays as Domino's list has it.
-        Run(c, "UPDATE message SET has_body = 1, sent_to = $to, cc = $cc, message_id = $id, html = $html, text = $text, attachments = $files, flagged = $flagged WHERE unid = $unid",
-            ("$unid", unid), ("$to", content.To), ("$cc", content.Cc), ("$id", content.MessageId), ("$html", content.Html), ("$text", content.Text), ("$files", JsonSerializer.Serialize(content.Attachments)), ("$flagged", content.Flagged ? 1 : 0));
+        Run(c, "UPDATE message SET has_body = 1, sent_to = $to, cc = $cc, message_id = $id, html = $html, text = $text, attachments = $files, flagged = $flagged, from_address = $address, bcc = $bcc WHERE unid = $unid",
+            ("$address", content.FromAddress), ("$bcc", content.Bcc), ("$unid", unid), ("$to", content.To), ("$cc", content.Cc), ("$id", content.MessageId), ("$html", content.Html), ("$text", content.Text), ("$files", JsonSerializer.Serialize(content.Attachments)), ("$flagged", content.Flagged ? 1 : 0));
+        foreach (var one in MessageParser.People(content.FromAddress).Concat(MessageParser.People(content.To)).Concat(MessageParser.People(content.Cc)))
+        {
+            var name = MessageParser.DisplayName(one);
+            Run(c, "INSERT INTO person VALUES ($address, $name, 1) ON CONFLICT (address) DO UPDATE SET seen = seen + 1, name = CASE WHEN $name LIKE '%@%' THEN name ELSE $name END",
+                ("$address", OutgoingMail.BareAddress(one)), ("$name", name));
+        }
         return Run(c, """
             INSERT OR REPLACE INTO message_words (rowid, subject, people, body)
             SELECT id, subject, sender || ' ' || $from || ' ' || sent_to || ' ' || cc, text || ' ' || attachments FROM message WHERE unid = $unid
             """, ("$unid", unid), ("$from", content.From));
     });
+
+    /// <summary>People from mail on this computer whose name or address has a word starting with what was typed, most frequent first.</summary>
+    public IReadOnlyList<Person> People(string typed, int count) => Read(c =>
+    {
+        var like = typed.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+        if (like == "%") return (IReadOnlyList<Person>)[];
+        using var command = Command(c, "SELECT name, address FROM person WHERE name LIKE $like ESCAPE '\\' OR name LIKE '% ' || $like ESCAPE '\\' OR address LIKE $like ESCAPE '\\' ORDER BY seen DESC, name LIMIT $count", ("$like", like), ("$count", count));
+        using var r = command.ExecuteReader();
+        var found = new List<Person>();
+        while (r.Read()) found.Add(new(r.GetString(0), r.GetString(1)));
+        return found;
+    });
+
+    /// <summary>Keeps a draft on this computer. An id of 0 makes a new one. Returns the id.</summary>
+    public long SaveDraft(Draft draft) => Write(c => Convert.ToInt64(Command(c, "INSERT OR REPLACE INTO draft (id, unid, mail, changed) VALUES (nullif($id, 0), $unid, $mail, $changed) RETURNING id",
+        ("$id", draft.Id), ("$unid", (object?)draft.Unid ?? DBNull.Value), ("$mail", JsonSerializer.Serialize(draft.Mail)), ("$changed", draft.Changed.ToUnixTimeMilliseconds())).ExecuteScalar()));
+
+    /// <summary>Drafts that aren't safely on Domino yet, newest first.</summary>
+    public IReadOnlyList<Draft> Drafts() => Read(c =>
+    {
+        using var command = Command(c, "SELECT id, unid, mail, changed FROM draft ORDER BY changed DESC");
+        using var r = command.ExecuteReader();
+        var found = new List<Draft>();
+        while (r.Read()) found.Add(new(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), JsonSerializer.Deserialize<OutgoingMail>(r.GetString(2))!, DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3))));
+        return found;
+    });
+
+    public void RemoveDraft(long id) => Write(c => Run(c, "DELETE FROM draft WHERE id = $id", ("$id", id)));
 
     public void BodyFailed(string unid) => Write(c => Run(c, "UPDATE message SET failures = failures + 1 WHERE unid = $unid", ("$unid", unid)));
 

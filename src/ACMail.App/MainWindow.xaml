@@ -10,9 +10,11 @@
   </Window.Resources>
   <Window.InputBindings>
     <KeyBinding Key="K" Modifiers="Control" Command="ApplicationCommands.Find"/>
+    <KeyBinding Key="N" Modifiers="Control" Command="ApplicationCommands.New"/>
   </Window.InputBindings>
   <Window.CommandBindings>
     <CommandBinding Command="ApplicationCommands.Find" Executed="OnFind"/>
+    <CommandBinding Command="ApplicationCommands.New" Executed="OnNew"/>
     <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
   </Window.CommandBindings>
   <Grid>
@@ -33,17 +35,41 @@
       </DockPanel>
     </Border>
 
-    <ListBox x:Name="Folders" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="8,16" SelectionChanged="OnFolder" ItemContainerStyle="{StaticResource Row}"
-             AutomationProperties.Name="Folders" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-      <ListBox.ItemTemplate>
-        <DataTemplate>
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Right" Text="{Binding Unread}" FontSize="13" Margin="8,0,0,0"/>
-            <TextBlock Text="{Binding Folder.Name}" TextTrimming="CharacterEllipsis"/>
-          </DockPanel>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+    <DockPanel Grid.Row="1">
+      <Button x:Name="NewButton" DockPanel.Dock="Top" Content="New message" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="40" Margin="12,16,12,6" ToolTip="Ctrl+N"/>
+      <ListBox x:Name="Folders" Background="Transparent" BorderThickness="0" Padding="8" SelectionChanged="OnFolder"
+               AutomationProperties.Name="Folders" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Folder.Name}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                  <StackPanel>
+                    <TextBlock x:Name="Heading" Text="{Binding Heading}" Style="{StaticResource Quiet}" Margin="11,20,0,6"/>
+                    <Border x:Name="Back" CornerRadius="6" Padding="10,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+                  </StackPanel>
+                  <ControlTemplate.Triggers>
+                    <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" FontSize="13" Margin="8,0,0,0"/>
+              <TextBlock Text="{Binding Folder.Name}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
 
     <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0">
       <Grid>
@@ -101,13 +127,17 @@
     <Grid Grid.Row="1" Grid.Column="2" Background="{DynamicResource Surface}">
       <DockPanel x:Name="Reader" Visibility="Hidden">
         <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,10">
-          <StackPanel Orientation="Horizontal">
-            <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="0,0,6,0"/></Style></StackPanel.Resources>
+          <WrapPanel x:Name="Actions">
+            <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="0,2,6,2"/></Style></WrapPanel.Resources>
+            <Button x:Name="ReplyButton" Content="Reply" Click="OnReply" ToolTip="R"/>
+            <Button x:Name="ReplyAllButton" Content="Reply all" Click="OnReplyAll" ToolTip="A"/>
+            <Button x:Name="ForwardButton" Content="Forward" Click="OnForward" ToolTip="F"/>
             <Button x:Name="FlagButton" Content="Flag" Click="OnToggleFlag" ToolTip="S"/>
             <Button x:Name="MoveButton" Content="Move" Click="OnMove" ToolTip="M"/>
             <Button x:Name="UnreadButton" Content="Mark unread" Click="OnToggleUnread" ToolTip="U"/>
             <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" ToolTip="Del"/>
-          </StackPanel>
+            <Button x:Name="PutBackButton" Content="Put back" Click="OnPutBack"/>
+          </WrapPanel>
         </Border>
         <Border x:Name="MoveBar" DockPanel.Dock="Top" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,8" Visibility="Collapsed">
           <DockPanel>
@@ -120,6 +150,7 @@
             </ScrollViewer>
           </DockPanel>
         </Border>
+        <ContentControl x:Name="ReplySlot" DockPanel.Dock="Bottom" Focusable="False"/>
         <StackPanel DockPanel.Dock="Top" Margin="32,24,32,16">
           <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
           <DockPanel Margin="0,10,0,0">
@@ -146,6 +177,7 @@
         </Grid>
       </DockPanel>
       <TextBlock x:Name="ReaderNote" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Pick a message to read it here."/>
+      <ContentControl x:Name="ComposeSlot" Focusable="False" Visibility="Collapsed"/>
     </Grid>
 
     <!-- Over the lists, not the message: the browser draws on top of everything. -->

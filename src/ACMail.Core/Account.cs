@@ -28,6 +28,14 @@ public sealed class DataFolder
     private string LogFile => Path.Combine(_path, "log.txt");
     /// <summary>Settings for the message view, which runs in private mode and keeps no mail here.</summary>
     public string BrowserFolder => Path.Combine(_path, "browser");
+    /// <summary>Added under new messages. It stays after signing out, like the server address.</summary>
+    public string Signature
+    {
+        get => File.Exists(SignatureFile) ? File.ReadAllText(SignatureFile) : "";
+        set => File.WriteAllText(SignatureFile, value.Trim());
+    }
+
+    private string SignatureFile => Path.Combine(_path, "signature.txt");
     public string MailFile => Path.Combine(_path, "mail.db");
 
     public Account? LoadAccount()

@@ -8,7 +8,7 @@ using MimeKit;
 namespace ACMail.Core;
 
 /// <summary>A message's body and people. <see cref="Html"/> is untrusted.</summary>
-public sealed record MessageContent(string From, string To, string Cc, string MessageId, string Html, string Text, IReadOnlyList<string> Attachments, bool Flagged = false);
+public sealed record MessageContent(string From, string To, string Cc, string MessageId, string Html, string Text, IReadOnlyList<string> Attachments, bool Flagged = false, string FromAddress = "", string Bcc = "");
 
 /// <summary>
 /// Turns what Domino stores into something readable. Notes mail is a document with HTML in
@@ -42,7 +42,9 @@ public static partial class MessageParser
             attachments = NotesFile().Matches(body).Select(m => Uri.UnescapeDataString(m.Groups[1].Value)).Distinct().ToList();
         }
         return new MessageContent(DisplayName(First(document, "INetFrom", "From")), First(document, "InetSendTo", "SendTo"), First(document, "InetCopyTo", "CopyTo"),
-            First(document, "$MessageID"), html, text, attachments, IsFlagged(document));
+            First(document, "$MessageID"), html, text, attachments, IsFlagged(document),
+            // A person inside the company may be stored by Notes name only, which can't be replied to.
+            People(First(document, "INetFrom", "From")).FirstOrDefault() ?? "", First(document, "InetBlindCopyTo", "BlindCopyTo"));
     }
 
     /// <summary>Null when there is nothing to read: Domino answers with no bytes for some mail.</summary>
@@ -50,7 +52,8 @@ public static partial class MessageParser
     {
         if (raw.Length == 0 || Load(raw) is not { } mime || (mime.From.Count == 0 && mime.Body == null)) return null;
         var (html, text, attachments) = Body(mime);
-        return new MessageContent(DisplayName(mime.From.ToString()), mime.To.ToString(), mime.Cc.ToString(), mime.MessageId ?? "", html, text, attachments);
+        return new MessageContent(DisplayName(mime.From.ToString()), mime.To.ToString(), mime.Cc.ToString(), mime.MessageId ?? "", html, text, attachments,
+            FromAddress: People((mime.ReplyTo.Count > 0 ? mime.ReplyTo : mime.From).ToString()).FirstOrDefault() ?? "");
     }
 
     /// <summary>"CN=Dana Ruiz/O=Company" and "Dana Ruiz &lt;dana@company.example&gt;" both become "Dana Ruiz".</summary>
@@ -63,6 +66,10 @@ public static partial class MessageParser
         var common = name.Split('/')[0];
         return (common.StartsWith("CN=", StringComparison.OrdinalIgnoreCase) ? common[3..] : common).Replace('_', ' ').Trim();
     }
+
+    /// <summary>The addresses mail can be sent to in a list such as "Dana Ruiz &lt;dana@company.example&gt;, lee@company.example".</summary>
+    public static IReadOnlyList<string> People(string list) =>
+        InternetAddressList.TryParse(list, out var people) ? people.Mailboxes.Select(m => OutgoingMail.Address(m.ToString())).OfType<string>().ToList() : [];
 
     public static DateTimeOffset Date(string value) =>
         DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date.ToUniversalTime() : DateTimeOffset.UnixEpoch;

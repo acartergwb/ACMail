@@ -1,0 +1,285 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using ACMail.Core;
+
+namespace ACMail.App;
+
+public partial class MainWindow
+{
+    private const int UndoSeconds = 10;
+    private const string LocalId = "local:";
+
+    private readonly Outbox _outbox;
+    private readonly DispatcherTimer _sendTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private ComposeView? _compose;
+    /// <summary>Where the message being written is kept: its id here, and its id on Domino if it came from there.</summary>
+    private long _draftId;
+    private string? _draftUnid;
+    private bool _isReply;
+    private (Draft Draft, bool IsReply)? _toSend;
+    private int _secondsLeft;
+    private Task _writing = Task.CompletedTask;
+    private bool _leaving, _sendFailed;
+    /// <summary>Drafts being sent or saved right now. They aren't listed, so nobody can open one and send it twice.</summary>
+    private readonly HashSet<long> _onTheWay = [];
+
+    private string MyDomain => _account.Email.Split('@')[^1];
+
+    private static MailRow LocalRow(Draft draft) => new(new StoredMessage(LocalId + draft.Id.ToString(CultureInfo.InvariantCulture), draft.Mail.Subject,
+        "To " + string.Join(", ", draft.Mail.To.Select(MessageParser.DisplayName)), draft.Changed, "Only on this computer so far", false, false), null);
+
+    // ---- starting
+
+    private async void OnNew(object sender, ExecutedRoutedEventArgs e)
+    {
+        await CloseComposeAsync();
+        StartCompose(OutgoingMail.New(_data.Signature), false);
+    }
+
+    private async void OnReply(object sender, RoutedEventArgs e) => await ReplyAsync(false);
+    private async void OnReplyAll(object sender, RoutedEventArgs e) => await ReplyAsync(true);
+    private async void OnForward(object sender, RoutedEventArgs e) => await ForwardAsync();
+
+    private async Task ReplyAsync(bool all)
+    {
+        if (_open is not { } message || _shown is not { } content) return;
+        await CloseComposeAsync();
+        StartCompose(OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature), true);
+    }
+
+    private async Task ForwardAsync()
+    {
+        if (_open is not { } message || _shown is not { } content) return;
+        await CloseComposeAsync();
+        if (await FilesAsync(message.Unid, content) is not { } files) return;
+        if (_open?.Unid == message.Unid) StartCompose(OutgoingMail.Forward(message, content, _data.Signature) with { Files = files }, false);
+    }
+
+    /// <summary>Opens a draft to go on with it.</summary>
+    private async Task OpenDraftAsync(StoredMessage message)
+    {
+        if (message.Unid.StartsWith(LocalId, StringComparison.Ordinal))
+        {
+            if (_store.Drafts().FirstOrDefault(d => LocalId + d.Id == message.Unid) is { } local) StartCompose(local.Mail, false, local.Id, local.Unid);
+            return;
+        }
+        ReaderNote.Text = "Getting this draft.";
+        try
+        {
+            // Always read again: it may have been changed in Notes.
+            var content = await Task.Run(() => _domino.MessageAsync(message.Unid, _closing.Token));
+            if (await FilesAsync(message.Unid, content) is { } files && _folder == Folder.Drafts && _compose == null && (Messages.SelectedItem as MailRow)?.Message.Unid == message.Unid)
+                StartCompose(OutgoingMail.FromDraft(message.Subject, content, files), false, 0, message.Unid);
+        }
+        catch (OperationCanceledException) { }
+        catch (DominoException e) { Show(new SyncStatus(SyncState.Offline, "The draft could not be opened. " + e.Message)); }
+        finally { ReaderNote.Text = "Pick a message to read it here."; }
+    }
+
+    /// <summary>The files on a message. Null, with the reason on show, when one can't be fetched: going on without it would lose it quietly.</summary>
+    private async Task<IReadOnlyList<OutgoingFile>?> FilesAsync(string unid, MessageContent content)
+    {
+        var files = new List<OutgoingFile>();
+        try
+        {
+            foreach (var name in content.Attachments)
+            {
+                Status.Text = "Getting " + name;
+                files.Add(new OutgoingFile(name, await Task.Run(() => _domino.AttachmentAsync(unid, name, _closing.Token))));
+            }
+            if (files.Count > 0) Status.Text = "";
+            return files;
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (DominoException e)
+        {
+            Show(new SyncStatus(SyncState.Offline, "A file on this message could not be fetched. " + e.Message));
+            return null;
+        }
+    }
+
+    private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
+    {
+        (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 6), MyDomain);
+        view.Paused += () => { if (_compose == view) KeepDraft(); };
+        view.SendRequested += Send;
+        view.DiscardRequested += Discard;
+        view.SignatureRequested += () => EditSignature(view);
+        if (isReply && _open != null) { ReplySlot.Content = view; return; }
+        Reader.Visibility = Visibility.Hidden;
+        ReaderNote.Visibility = Visibility.Hidden;
+        ComposeSlot.Content = view;
+        ComposeSlot.Visibility = Visibility.Visible;
+    }
+
+    private void EditSignature(ComposeView view)
+    {
+        var window = new SignatureWindow(_data.Signature) { Owner = this };
+        if (window.ShowDialog() != true) return;
+        view.ReplaceSignature(_data.Signature, window.Signature);
+        _data.Signature = window.Signature;
+    }
+
+    // ---- keeping
+
+    /// <summary>Saves what has been written on this computer.</summary>
+    private Draft KeepDraft()
+    {
+        var draft = new Draft(_draftId, _draftUnid, _compose!.Current, DateTimeOffset.UtcNow);
+        _draftId = _store.SaveDraft(draft);
+        return draft with { Id = _draftId };
+    }
+
+    /// <summary>Takes the writing pane away, without saving.</summary>
+    private void HideCompose()
+    {
+        _compose = null;
+        ReplySlot.Content = ComposeSlot.Content = null;
+        ComposeSlot.Visibility = Visibility.Collapsed;
+        (Reader.Visibility, ReaderNote.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+    }
+
+    /// <summary>Leaves the message being written. If anything was written, it goes to Drafts on Domino.</summary>
+    private async Task CloseComposeAsync()
+    {
+        if (_compose == null) return;
+        _compose.Commit();
+        var draft = _compose.IsChanged ? KeepDraft() : null;
+        HideCompose();
+        if (draft == null) return;
+        ShowToast("Saved in Drafts", null);
+        // One at a time, so two saves of the same draft can't cross.
+        var before = _writing;
+        _onTheWay.Add(draft.Id);
+        _writing = PutOnDominoAsync();
+        await ReloadAsync();
+
+        async Task PutOnDominoAsync()
+        {
+            await before;
+            // It stays on this computer if Domino can't be reached, and is listed in Drafts from here.
+            if (await TryAsync(() => _outbox.SaveAsync(draft, _closing.Token), "The draft is saved on this computer only.")) await RefreshAsync(Folder.Drafts);
+            _onTheWay.Remove(draft.Id);
+            await ReloadAsync();
+        }
+    }
+
+    private void Discard()
+    {
+        if (_compose == null) return;
+        var (mail, isReply, id, unid, changed) = (_compose.Current, _isReply, _draftId, _draftUnid, _compose.IsChanged || _draftId != 0 || _draftUnid != null);
+        HideCompose();
+        if (id != 0) _store.RemoveDraft(id);
+        if (unid != null) _ = DeleteDraftAsync(unid);
+        if (changed) ShowToast("Discarded", async () => { await CloseComposeAsync(); StartCompose(mail, isReply && _open != null); KeepDraft(); });
+        _ = ReloadAsync();
+    }
+
+    private async Task DeleteDraftAsync(string unid)
+    {
+        if (await TryAsync(() => _sync.DeleteAsync(unid, Folder.Drafts, _closing.Token))) await RefreshAsync(Folder.Drafts);
+    }
+
+    private async Task RefreshAsync(Folder folder)
+    {
+        if (await TryAsync(() => _sync.FetchListAsync(folder, 0, PageSize, _closing.Token), "")) await ReloadAsync();
+    }
+
+    // ---- sending
+
+    /// <summary>Closes the message and counts down. Nothing has left yet, so Undo is exact.</summary>
+    private async void Send()
+    {
+        if (_compose == null) return;
+        var draft = KeepDraft();
+        var isReply = _isReply;
+        HideCompose();
+        // Only one message waits at a time. An earlier one goes now.
+        if (_toSend != null) SendNow();
+        _toSend = (draft, isReply);
+        _onTheWay.Add(draft.Id);
+        _secondsLeft = UndoSeconds;
+        ShowCountdown();
+        _sendTimer.Start();
+        await ReloadAsync();
+    }
+
+    private void ShowCountdown()
+    {
+        ShowToast(_secondsLeft == 1 ? "Sending in 1 second" : $"Sending in {_secondsLeft} seconds", UndoSendAsync);
+        _toastTimer.Stop();
+    }
+
+    private void OnSendTick(object? sender, EventArgs e)
+    {
+        _secondsLeft--;
+        if (_secondsLeft <= 0) SendNow();
+        // Another toast, such as one for a delete, may have taken its place.
+        else if (_undo == UndoSendAsync) ShowCountdown();
+    }
+
+    private async Task UndoSendAsync()
+    {
+        _sendTimer.Stop();
+        if (_toSend is not var (draft, isReply)) return;
+        _toSend = null;
+        _onTheWay.Remove(draft.Id);
+        await CloseComposeAsync();
+        StartCompose(draft.Mail, isReply && _open != null, draft.Id, draft.Unid);
+        await ReloadAsync();
+    }
+
+    private void SendNow()
+    {
+        _sendTimer.Stop();
+        if (_toSend is not var (draft, _)) return;
+        _toSend = null;
+        ShowToast("Sending", null);
+        _toastTimer.Stop();
+        var before = _writing;
+        _writing = SendAsync();
+
+        async Task SendAsync()
+        {
+            await before;
+            var sent = await TryAsync(() => _outbox.SendAsync(draft, _closing.Token), "Your message is kept in Drafts.");
+            _onTheWay.Remove(draft.Id);
+            _sendFailed = !sent;
+            ShowToast(sent ? "Sent" : "Not sent. It's in Drafts.", null);
+            if (sent && _folder == Folder.Sent) await RefreshAsync(Folder.Sent);
+            if (draft.Unid != null) await RefreshAsync(Folder.Drafts);
+            await ReloadAsync();
+        }
+    }
+
+    // ---- leaving
+
+    /// <summary>Sends or saves whatever is unfinished. False when that failed and the person wants to stay.</summary>
+    private async Task<bool> FinishWritingAsync()
+    {
+        await CloseComposeAsync();
+        if (_toSend != null) SendNow();
+        await _writing;
+        return _store.Drafts().Count == 0 || MessageBox.Show(this,
+            "Some of your writing isn't on Domino yet. It stays on this computer if you close ACMail, but signing out removes it. Go on?", "ACMail", MessageBoxButton.OKCancel) == MessageBoxResult.OK;
+    }
+
+    private async void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_leaving || (_compose == null && _toSend == null && _writing.IsCompleted)) return;
+        // The window waits until a message on its way out has gone.
+        e.Cancel = true;
+        IsEnabled = false;
+        await CloseComposeAsync();
+        _sendFailed = false;
+        if (_toSend != null) SendNow();
+        await _writing;
+        if (_sendFailed) MessageBox.Show(this, "Your message was not sent. " + Status.Text, "ACMail");
+        _leaving = true;
+        Close();
+    }
+}

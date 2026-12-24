@@ -17,6 +17,12 @@ internal sealed class FakeDomino : HttpMessageHandler
         public string? Mime;
     }
 
+    public sealed record Outgoing(JsonObject People, MimeKit.MimeMessage? Mime);
+    public Dictionary<string, Outgoing> Drafts = [];
+    public List<Outgoing> SentOut = [];
+    /// <summary>Runs when a message is written, before Domino answers. Can throw or refuse.</summary>
+    public Func<bool, HttpResponseMessage?> OnWrite = _ => null;
+
     public static readonly Uri Address = new("https://mail.company.example");
     public List<Mail> Inbox = [], Projects = [], Trash = [];
     /// <summary>Runs after a list has been read, before it is sent.</summary>
@@ -41,6 +47,22 @@ internal sealed class FakeDomino : HttpMessageHandler
         }
         if (request.Headers.Authorization?.Parameter != Token) return new(HttpStatusCode.Unauthorized);
         if (path == "/api/v1/userinfo") return Json(new JsonObject { ["email"] = "sam@company.example" });
+        if (request.Method == HttpMethod.Post && path == "/api/pim-v1/message")
+        {
+            var unid = (70000 + Drafts.Count + 100 * SentOut.Count + 1000 * Trash.Count).ToString("X32");
+            Drafts[unid] = new(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject(), null);
+            return Json(new JsonObject { ["@unid"] = unid });
+        }
+        if (request.Method == HttpMethod.Put)
+        {
+            var unid = path.Split('/')[4];
+            var send = request.RequestUri.Query.Contains("send=true");
+            var mime = MimeKit.MimeMessage.Load(new MemoryStream(Convert.FromBase64String(await request.Content!.ReadAsStringAsync(ct))), ct);
+            if (OnWrite(send) is { } refused) return refused;
+            Drafts[unid] = Drafts[unid] with { Mime = mime };
+            if (send) { SentOut.Add(Drafts[unid]); Drafts.Remove(unid); }
+            return new(HttpStatusCode.OK);
+        }
         var patch = request.Method == HttpMethod.Patch ? JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject().Single() : default;
         HttpResponseMessage? list = null;
         lock (Inbox)
@@ -54,6 +76,7 @@ internal sealed class FakeDomino : HttpMessageHandler
             if (request.Method == HttpMethod.Patch)
             {
                 var unid = (string?)patch.Value!.AsArray().Single();
+                if (Drafts.Remove(unid!)) { Trash.Add(new(0) { Unid = unid! }); return new(HttpStatusCode.OK); }
                 var from = new[] { Inbox, Projects, Trash }.First(l => l.Any(m => m.Unid == unid));
                 var one = from.Single(m => m.Unid == unid);
                 if (Broken.Contains(one.Unid)) return new(HttpStatusCode.InternalServerError);

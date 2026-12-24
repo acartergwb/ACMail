@@ -16,7 +16,7 @@ public sealed class DominoException(DominoProblem problem, string message) : Exc
 /// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
 public sealed record Folder(string Id, string Name)
 {
-    public static readonly Folder Inbox = new("inbox", "Inbox"), Sent = new("sent", "Sent");
+    public static readonly Folder Inbox = new("inbox", "Inbox"), Sent = new("sent", "Sent"), Drafts = new("drafts", "Drafts"), Trash = new("trash", "Trash");
 }
 
 /// <summary>One row of a mail list.</summary>
@@ -30,6 +30,7 @@ public sealed record MailEntry(string Unid, string Subject, string Sender, DateT
 public sealed class DominoClient : IDisposable
 {
     private const string Pim = "api/pim-v1/";
+    private const string TrashView = "($SoftDeletions)";
     private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
 
     private readonly HttpClient _http;
@@ -69,10 +70,11 @@ public sealed class DominoClient : IDisposable
     /// </summary>
     public async Task<IReadOnlyList<MailEntry>> ListAsync(Folder folder, int skip, int count, CancellationToken ct = default)
     {
-        // The sent view names its columns differently.
-        var sent = folder == Folder.Sent;
-        var (date, subject) = sent ? ("$62", "$65") : ("$70", "$73");
-        var path = Pim + (sent ? "sent?" : folder == Folder.Inbox ? "inbox?unread=true&" : $"messages/{Uri.EscapeDataString(folder.Id)}?unread=true&");
+        // Each view names its columns differently.
+        var mine = folder == Folder.Sent || folder == Folder.Drafts;
+        var (date, subject, person) = folder == Folder.Sent ? ("$62", "$65", "$82") : folder == Folder.Drafts ? ("$62", "$60", "$55") : ("$70", "$73", "$93");
+        var path = Pim + (folder == Folder.Sent ? "sent?" : folder == Folder.Drafts ? "drafts?" : folder == Folder.Inbox ? "inbox?unread=true&"
+            : $"messages/{Uri.EscapeDataString(folder == Folder.Trash ? TrashView : folder.Id)}?unread=true&");
         JsonNode? json;
         try { json = await JsonAsync($"{path}count={count}&skip={skip}&column={date}&direction=des", ct); }
         catch (DominoException e) when (e.Problem == DominoProblem.Refused && folder != Folder.Inbox)
@@ -82,7 +84,7 @@ public sealed class DominoClient : IDisposable
         }
         if (json is not JsonArray rows) throw new DominoException(DominoProblem.NotDomino, "Domino sent a mail list ACMail can't read.");
         return rows.OfType<JsonObject>().Where(r => IsUnid(Text(r["@unid"]))).Select(r => new MailEntry(
-            Text(r["@unid"]).ToUpperInvariant(), Text(r[subject]), sent ? "To " + Names(r["$82"] ?? r["AltWho"]) : Names(r["$93"]),
+            Text(r["@unid"]).ToUpperInvariant(), Text(r[subject]), mine ? "To " + Names(r[person] ?? r["AltWho"]) : Names(r[person]),
             MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true")).ToList();
     }
 
@@ -105,7 +107,40 @@ public sealed class DominoClient : IDisposable
     private async Task ChangeAsync(string path, string change, string unid, CancellationToken ct)
     {
         if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
-        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, new JsonObject { [change] = new JsonArray(unid) });
+        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, () => JsonBody(new JsonObject { [change] = new JsonArray(unid) }));
+    }
+
+    /// <summary>
+    /// Creates an empty draft on Domino and returns its id. The people go in as lists here,
+    /// because Domino builds what outside recipients see from these, not from the MIME.
+    /// </summary>
+    public async Task<string> CreateDraftAsync(string from, OutgoingMail mail, CancellationToken ct = default)
+    {
+        var reply = Parse(await SendAsync(HttpMethod.Post, Pim + "message", "application/json", ct, () => JsonBody(People(from, mail))));
+        var unid = Text(reply?["@unid"]) is { Length: > 0 } id ? id : Text(reply?["unid"]) is { Length: > 0 } plain ? plain : Text((reply?["@meta"] as JsonObject)?["unid"]);
+        return IsUnid(unid) ? unid.ToUpperInvariant() : throw new DominoException(DominoProblem.NotDomino, "Domino did not save the draft.");
+    }
+
+    /// <summary>Puts the message into a draft, and sends it when asked to. A send is never repeated here: the person decides that.</summary>
+    public async Task WriteDraftAsync(string unid, string from, OutgoingMail mail, bool send, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        var mime = Convert.ToBase64String(mail.Mime(from));
+        await SendAsync(HttpMethod.Put, $"{Pim}message/{unid}/mime{(send ? "?send=true" : "")}", "application/json", ct,
+            () => new StringContent(mime, Encoding.ASCII, "text/base64"), ForFiles);
+    }
+
+    private static JsonObject People(string from, OutgoingMail mail)
+    {
+        static JsonArray List(IEnumerable<string> people) => new(people.Select(p => (JsonNode)p).ToArray());
+        var draft = new JsonObject
+        {
+            ["from"] = from, ["to"] = List(mail.To), ["subject"] = mail.Subject,
+            ["body"] = new JsonObject { ["content-type"] = "text/html; charset=utf-8", ["encoding"] = "Base64", ["message"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(mail.Html())) }
+        };
+        if (mail.Cc.Count > 0) draft["copyto"] = List(mail.Cc);
+        if (mail.Bcc.Count > 0) draft["bccto"] = List(mail.Bcc);
+        return draft;
     }
 
     public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
@@ -132,7 +167,7 @@ public sealed class DominoClient : IDisposable
     private async Task<JsonNode?> JsonAsync(string path, CancellationToken ct) =>
         Parse(await SendAsync(HttpMethod.Get, path, "application/json", ct));
 
-    private async Task<byte[]> SendAsync(HttpMethod method, string path, string accept, CancellationToken ct, JsonNode? content = null, TimeSpan? limit = null)
+    private async Task<byte[]> SendAsync(HttpMethod method, string path, string accept, CancellationToken ct, Func<HttpContent>? content = null, TimeSpan? limit = null)
     {
         var token = await TokenAsync(null, ct);
         for (var again = false; ; again = true)
@@ -140,7 +175,7 @@ public sealed class DominoClient : IDisposable
             using var request = new HttpRequestMessage(method, path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             request.Headers.Accept.ParseAdd(accept);
-            if (content != null) request.Content = JsonBody(content);
+            request.Content = content?.Invoke(); // Made afresh for a second try, since sending uses it up.
             var (status, body) = await ExchangeAsync(request, limit ?? Usual, ct);
             if (status == HttpStatusCode.Unauthorized && !again) { token = await TokenAsync(token, ct); continue; }
             if ((int)status is >= 200 and < 300) return body;

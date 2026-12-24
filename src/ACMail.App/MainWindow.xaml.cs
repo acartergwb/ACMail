@@ -11,8 +11,9 @@ using Microsoft.Win32;
 
 namespace ACMail.App;
 
-public sealed record FolderRow(Folder Folder, string Unread);
+public sealed record FolderRow(Folder Folder, string Count = "", string? Heading = null);
 
+/// <summary>The mail window. Lists and reading are here; writing is in MainWindow.Writing.cs.</summary>
 public partial class MainWindow : Window
 {
     private const int PageSize = 200;
@@ -53,6 +54,8 @@ public partial class MainWindow : Window
         _store = data.OpenMail();
         _sync = new SyncEngine(domino, _store, data.Log);
         _view = new MessageView(Browser, data.BrowserFolder);
+        _outbox = new Outbox(domino, _store, account.Email);
+        _sendTimer.Tick += OnSendTick;
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;
 
         Messages.ItemsSource = _rows;
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
             _leftAt = null;
         };
         ((App)Application.Current).ColorsChanged += ShowPage;
+        Closing += OnClosing;
         Closed += async (_, _) =>
         {
             ((App)Application.Current).ColorsChanged -= ShowPage;
@@ -118,7 +122,7 @@ public partial class MainWindow : Window
     private void Show(SyncStatus status)
     {
         if (_closing.IsCancellationRequested) return;
-        if (status.State == SyncState.NeedsSignIn) { ((App)Application.Current).ShowSetup(_account, status.Text); return; }
+        if (status.State == SyncState.NeedsSignIn) { _leaving = true; ((App)Application.Current).ShowSetup(_account, status.Text); return; }
         _synced |= status.State == SyncState.UpToDate;
         Status.Text = status.Text;
         Status.SetResourceReference(ForegroundProperty, status.State == SyncState.Offline ? "Warn" : "Second");
@@ -133,13 +137,22 @@ public partial class MainWindow : Window
         var load = ++_loads;
         var (typed, wanted, folder, lastLook) = (SearchBox.Text, _wanted, _folder, _lastLook);
         var searching = !string.IsNullOrWhiteSpace(typed);
+        var onTheWay = _onTheWay.ToHashSet();
         var (rows, folders) = await Task.Run(() =>
         {
             var found = searching ? _store.Search(typed, 0, wanted).Select(m => new MailRow(m, null)).ToList()
                 : MailRow.Group(_store.List(folder, 0, wanted), folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
-            var unread = _store.UnreadCount(Folder.Inbox);
-            var all = new[] { new FolderRow(Folder.Inbox, unread == 0 ? "" : unread.ToString("N0", CultureInfo.CurrentCulture)), new FolderRow(MailStore.Flagged, ""), new FolderRow(Folder.Sent, "") };
-            return (found, all.Concat(SyncEngine.Folders(_store).Select(f => new FolderRow(f, ""))).ToList());
+            var waiting = _store.Drafts().Where(d => !onTheWay.Contains(d.Id)).ToList();
+            if (folder == Folder.Drafts && !searching)
+                // Drafts Domino doesn't have yet come first, in place of any older copy of them.
+                found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
+            string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
+            FolderRow[] all =
+            [
+                new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged),
+                new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
+            ];
+            return (found, all.Concat(SyncEngine.Folders(_store).Select((f, i) => new FolderRow(f, "", i == 0 ? "Your folders" : null))).ToList());
         });
         if (load != _loads) return;
         _filling = true;
@@ -175,6 +188,7 @@ public partial class MainWindow : Window
         if (_filling || Folders.SelectedItem is not FolderRow row) return;
         _folder = row.Folder;
         CloseMessage();
+        await CloseComposeAsync();
         _wanted = PageSize;
         if (SearchBox.Text != "") SearchBox.Text = "";
         await ReloadAsync();
@@ -223,7 +237,10 @@ public partial class MainWindow : Window
 
     private async void OnSelect(object sender, SelectionChangedEventArgs e)
     {
-        if (_filling || Messages.SelectedItem is not MailRow { Message: var message } || message.Unid == _open?.Unid) return;
+        if (_filling || Messages.SelectedItem is not MailRow { Message: var message } || (message.Unid == _open?.Unid && Reader.IsVisible)) return;
+        await CloseComposeAsync();
+        if (Messages.SelectedItem is not MailRow { Message: var still } || still.Unid != message.Unid) return;
+        if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
         (_open, _shown, _pictures) = (message, null, false);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
         ReadFrom.Text = message.Sender;
@@ -302,12 +319,15 @@ public partial class MainWindow : Window
     /// <summary>The list the open message is in. In search results and Flagged that isn't the folder on show.</summary>
     private Folder? Home => _open == null ? null
         : SearchBox.Text == "" && _folder != MailStore.Flagged ? _folder
-        : _store.FoldersOf(_open.Unid).Select(id => id == Folder.Inbox.Id ? Folder.Inbox : id == Folder.Sent.Id ? Folder.Sent : SyncEngine.Folders(_store).FirstOrDefault(f => f.Id == id)).FirstOrDefault(f => f != null);
+        : _store.FoldersOf(_open.Unid).Select(id => new[] { Folder.Inbox, Folder.Sent, Folder.Drafts }.FirstOrDefault(f => f.Id == id) ?? SyncEngine.Folders(_store).FirstOrDefault(f => f.Id == id)).FirstOrDefault(f => f != null);
 
     private void ShowActions()
     {
-        var sent = Home == Folder.Sent;
-        UnreadButton.Visibility = MoveButton.Visibility = sent ? Visibility.Collapsed : Visibility.Visible;
+        static Visibility When(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+        var (home, trash) = (Home, Home == Folder.Trash);
+        PutBackButton.Visibility = When(trash);
+        ReplyButton.Visibility = ReplyAllButton.Visibility = ForwardButton.Visibility = FlagButton.Visibility = DeleteButton.Visibility = When(!trash);
+        UnreadButton.Visibility = MoveButton.Visibility = When(!trash && home != Folder.Sent && home != Folder.Drafts);
         UnreadButton.Content = _open is { Unread: true } ? "Mark read" : "Mark unread";
         FlagButton.Content = _open is { Flagged: true } ? "Unflag" : "Flag";
     }
@@ -315,9 +335,14 @@ public partial class MainWindow : Window
     private async void OnMessageKey(object sender, KeyEventArgs e)
     {
         if (_open == null || Keyboard.Modifiers != ModifierKeys.None) return;
-        var sent = Home == Folder.Sent;
+        var home = Home;
+        if (home == Folder.Trash) return;
+        var sent = home == Folder.Sent;
         Func<Task>? action = e.Key switch
         {
+            Key.R => () => ReplyAsync(false),
+            Key.A => () => ReplyAsync(true),
+            Key.F => ForwardAsync,
             Key.S => ToggleFlagAsync,
             Key.U when !sent => () => SetUnreadAsync(_open.Unid, !_open.Unread),
             Key.M when !sent => () => { ShowPlaces(true); return Task.CompletedTask; },
@@ -389,20 +414,21 @@ public partial class MainWindow : Window
     /// Makes a change. The local copy is changed before this first waits, so a reload right after
     /// calling it already shows the result. False, with the reason on show, when Domino didn't make it.
     /// </summary>
-    private async Task<bool> TryAsync(Func<Task> change)
+    private async Task<bool> TryAsync(Func<Task> change, string failed = "That change was not made.")
     {
         try { await change(); return true; }
         catch (OperationCanceledException) { return false; }
         catch (DominoException e)
         {
-            Show(new SyncStatus(SyncState.Offline, "That change was not made. " + e.Message));
+            Show(new SyncStatus(SyncState.Offline, (failed + " " + e.Message).Trim()));
             return false;
         }
     }
 
-    private void ShowToast(string text, Func<Task> undo)
+    private void ShowToast(string text, Func<Task>? undo)
     {
         _undo = undo;
+        UndoButton.Visibility = undo == null ? Visibility.Collapsed : Visibility.Visible;
         ToastText.Text = text;
         Toast.Visibility = Visibility.Visible;
         _toastTimer.Stop();
@@ -418,6 +444,13 @@ public partial class MainWindow : Window
     }
 
     private void CanUndo(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _undo != null;
+
+    private async void OnPutBack(object sender, RoutedEventArgs e)
+    {
+        if (_open is not { } message) return;
+        CloseMessage();
+        if (await TryAsync(() => _sync.PutBackAsync(message.Unid, _closing.Token))) ShowToast("Put back", null);
+    }
 
     private async void OnUndo(object sender, ExecutedRoutedEventArgs e)
     {
@@ -449,6 +482,8 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, "Sign out of ACMail? This removes your password and the copy of your mail from this computer. Your mail on Domino is not affected, and the server address is remembered.",
                 "Sign out", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         SignOutButton.IsEnabled = false;
+        if (!await FinishWritingAsync()) { SignOutButton.IsEnabled = true; return; }
+        _leaving = true;
         _closing.Cancel();
         await _syncing;
         ((App)Application.Current).ShowSetup(_data.SignOut(_account), null);

@@ -183,7 +183,7 @@ public partial class App : Application
         _current?.Hide();
         _hiddenAt = DateTime.UtcNow;
         if (Preferences.ToldAboutRunning) return;
-        Notify("ACMail is still running", "It is running in the background, in the system tray. Right-click its icon there to quit.");
+        Notify("ACMail is still running", "Its icon is in the system tray. Right-click it to quit.");
         Change(Preferences with { ToldAboutRunning = true });
     }
 

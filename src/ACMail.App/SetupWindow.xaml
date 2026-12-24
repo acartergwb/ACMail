@@ -1,0 +1,25 @@
+<Window x:Class="ACMail.App.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ACMail" Icon="ACMail.ico" Width="460" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="14">
+  <StackPanel Margin="40,32">
+    <TextBlock x:Name="Heading" Text="Set up your mail" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+    <DockPanel x:Name="KnownServer" Margin="0,0,0,18" Visibility="Collapsed">
+      <Button DockPanel.Dock="Right" Content="Change server" Click="OnChangeServer"/>
+      <TextBlock x:Name="ServerName" Style="{StaticResource Quiet}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <StackPanel x:Name="AskServer">
+      <Label Content="Domino REST API _address" Target="{Binding ElementName=Server}" Padding="0,0,0,6"/>
+      <TextBox x:Name="Server" MinHeight="40" VerticalContentAlignment="Center" Text="https://"/>
+      <TextBlock Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,6,0,18" Text="Ask whoever runs your Domino server. It must start with https. You only enter it once."/>
+    </StackPanel>
+    <Label Content="Domino _user name" Target="{Binding ElementName=User}" Padding="0,0,0,6"/>
+    <TextBox x:Name="User" MinHeight="40" VerticalContentAlignment="Center" Margin="0,0,0,18"/>
+    <Label Content="Internet _password" Target="{Binding ElementName=Password}" Padding="0,0,0,6"/>
+    <PasswordBox x:Name="Password" MinHeight="40" VerticalContentAlignment="Center" Margin="0,0,0,18"/>
+    <TextBlock x:Name="Problem" Foreground="{DynamicResource Bad}" TextWrapping="Wrap" Margin="0,0,0,18" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>
+    <Button x:Name="Connect" Content="Connect" IsDefault="True" Style="{StaticResource Primary}" Click="OnConnect"/>
+    <TextBlock Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,18,0,0" Text="Windows keeps your password in Credential Manager. The address is saved on this computer only."/>
+  </StackPanel>
+</Window>

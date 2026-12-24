@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>ACMail.App</RootNamespace>
+    <AssemblyName>ACMail</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>ACMail.ico</ApplicationIcon>
+    <StartupObject>ACMail.App.Program</StartupObject>
+    <!-- Fewer files make an update quicker to install: .NET's translations aren't used here. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+    <!-- A test build sets these two, so that installing, updating and removing it never touches the real app or its mail. -->
+    <AppId>ACMail</AppId>
+    <UpdateSource>https://github.com/acartergwb/ACMail</UpdateSource>
+    <!-- WPF's Windows 11 theme, which follows light and dark, is still marked as a preview. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="AppId" Value="$(AppId)" />
+    <AssemblyMetadata Include="UpdateSource" Value="$(UpdateSource)" />
+    <Resource Include="ACMail.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ACMail.Core\ACMail.Core.csproj" />
+  </ItemGroup>
+</Project>

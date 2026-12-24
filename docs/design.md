@@ -6,12 +6,14 @@ The first version is mail only. No calendar.
 ## How it works for the person
 
 - Two panes: the message list and the message. No ribbon.
-- New mail is grouped at the top of the list, then today, then older days.
+- Mail that arrived since you last looked is grouped at the top as New, then today, then
+  older days. Unread mail is bold wherever it is. New is not the same as unread, because
+  many people leave a lot of mail unread and it would bury the list.
 - Reply opens under the message, so what you are answering stays on screen.
 - Send waits 10 seconds, with Undo. Mail cannot be recalled once Domino has it.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
-- Search is one box. It answers from the local copy, and can go on to Domino.
+- Search is one box. It answers from the local copy.
 - Addresses outside your own mail domain are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
@@ -28,8 +30,10 @@ ACMail ships with no server in it. The first screen asks for:
 It signs in once to prove they work before saving anything. The address and user name go in
 `%LocalAppData%\ACMail.Data\settings.json`, and the password goes in Windows Credential Manager.
 The mail domain used to mark outside addresses is read from the signed-in account, not
-typed in or built in. Settings has "Change server", which clears the saved password and the
-local mail first.
+typed in or built in.
+
+Signing out removes the password, the user name and the local mail, but keeps the server
+address, so it is entered once per computer. "Change server" on the sign-in screen replaces it.
 
 The data folder is separate from the install folder, so updates never touch it.
 
@@ -39,19 +43,41 @@ The window never waits for Domino. Everything on screen is read from a local SQL
 database, and a background sync keeps that database current.
 
 1. Launch: draw the list from SQLite, then sync.
-2. Sync: ask for the newest page of the inbox, compare UNIDs, fetch what is missing.
-3. Bodies: fetch the newest ones ahead of time, so opening a message is a local read.
-4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
-   when offline, and put it back with a message if Domino refuses.
-5. Search: SQLite full-text index over subject, people and body.
+2. Sync, to go easy on the server:
 
-Targets, to be measured and not yet proven:
+   | When | Request | Size |
+   |---|---|---|
+   | Every 30 seconds | newest 50 rows of the inbox | about 25 KB, 0.1 seconds |
+   | At launch, then once an hour | the whole inbox list, to catch older mail that was deleted, moved or read elsewhere, and the folder names | about 2 MB for 3,700 messages, 1 second |
+   | When mail arrives | the text of each new message | a few KB each |
+   | When you open sent mail or a folder | 200 rows of that list, and more as you scroll | about 100 KB |
+   | When you read a message | one request to mark it read, after it has been open for a second | tiny |
+   | Every 2 hours | sign in again | tiny |
 
-| Action | Target |
-|---|---|
-| Launch to a usable list | under 1 second |
-| Open a synced message | under 50 ms |
-| Search results while typing | under 50 ms |
+   Nothing else runs on a timer.
+3. Text: the newest 200 messages are downloaded, three at a time. Older ones are downloaded
+   when they are opened, then kept.
+4. Actions (read, flag, move, delete): change the local copy, call Domino at once, and put
+   it back with a message if that fails. A list that was asked for before an action finished
+   is ignored, because it would undo the action on screen. Nothing is queued while offline yet.
+5. Search: SQLite full-text index. Subject, sender and preview cover the whole inbox. Full
+   text covers the messages that have been downloaded.
+
+Measured with 3,700 messages:
+
+| Action | Target | Now |
+|---|---|---|
+| Launch to a usable list | under 1 second | 1.2 to 1.6 seconds, accepted |
+| Open a synced message | under 50 ms | 3 ms to read it |
+| Search results while typing | under 50 ms | 3 ms to find them |
+
+Nearly all of the launch time is .NET and WPF starting. Opening the encrypted mail and
+filling the list takes about 60 ms. Compiling ahead of time (ReadyToRun) did not help.
+Staying open in the notification area would make opening it feel instant.
+
+If downloading a message marked it read on Domino, a background copy would wipe out every
+unread mark. So the first sync fetches one unread message, checks it is still unread, and
+only then downloads other unread mail.
 
 ## Stack
 
@@ -60,7 +86,7 @@ Targets, to be measured and not yet proven:
 | Runtime | .NET 10, self-contained win-x64 | Nothing to install first |
 | UI | WPF | Mail needs long virtualized lists, wrapping text and themes, which WPF has built in |
 | Message body | WebView2, scripts off, no network | Mail is HTML. The runtime is already on Windows 11 |
-| Local store | SQLite through Microsoft.Data.Sqlite | One file, full-text search included |
+| Local store | SQLite through Microsoft.Data.Sqlite, with SQLite3 Multiple Ciphers | One encrypted file, full-text search included |
 | MIME | MimeKit | Building MIME by hand is where mail apps get addresses and encodings wrong |
 | Password | Windows Credential Manager | Encrypted per Windows user, and never in a file |
 | Updates | Velopack and GitHub Releases | Small delta updates, no server to run |
@@ -79,54 +105,101 @@ These are known to work:
 - send plain mail as JSON (Base64 body)
 - send attachments and replies as a draft plus a full MIME upload
 
-These are in the published spec but **not tested yet**. Versions of the API differ, so the
-app checks what the server supports instead of assuming:
+Tested with `tools/ApiProbe` on one real server and a mailbox of a few thousand messages.
+Versions of the API differ, so the app checks what a server supports instead of assuming.
 
-| Need | Call | If it does not work |
+| Need | Call | Result |
 |---|---|---|
-| Newest first, in pages | `GET /inbox` with `direction`, `column`, `skip` | Pull the whole view each sync |
-| Which messages are unread | `GET /messages?unread=true` | Track read state only from this app |
-| Folders | `GET /labels`, `GET` and `PATCH /messages/{labelid}` | Leave folders out of version 1 |
-| Drafts on the server | `GET /drafts` | Keep drafts local |
-| Flags and undo delete | `PATCH /messages` with `quickFlagOn`, `softDeleteOff` | Local flags; hold deletes for a few seconds before sending them |
-| Search older mail | `POST /search` with `type: FT` | Local search only |
+| Newest first, in pages | `GET /inbox?column=$70&direction=des&count=50&skip=0` | Works, 130 to 160 ms for 50. `direction` without `column` is ignored |
+| The whole inbox list | `GET /inbox?count=10000` | Works, about 1 second and 2 MB |
+| Open a message | `GET /message/{unid}` | 60 to 90 ms; five at once in about 160 ms |
+| Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms. A flagged message gains `FollowUpStatus` and `quickFlagStatus` |
+| Delete and undo | `PATCH /messages` with `softDeleteOn`, `softDeleteOff` | Works. Undo puts the message back in the inbox |
+| Drafts on the server | `GET /drafts` | Works, but can't be sorted by every column. The columns are its own: `$55` date, `$60` subject, `$66` people |
+| Trash | `GET /messages/($SoftDeletions)` | Works. The columns are `$68` date, `$74` subject, `$102` sender |
+| Write and send | `POST /message`, then `PUT /message/{unid}/mime?send=true` | Works in under 0.1 seconds, delivered in about 3. Accents, curly quotes and file names arrive intact |
+| Change the people on a draft | `PUT /message/{unid}` | Fails, so every save or send makes a new draft and deletes the old one |
+| Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
+| Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
+| Unread | `GET /inbox?unread=true` | Works, no slower. Adds `@unread` to each row. The spec lists it only for `/messages`, but `/inbox` accepts it. Marking read and unread reads back correctly |
+| Mail in a folder | `GET /messages/{labelid}` | Works, about 80 ms. The count matches the folder list |
+| Move | `PATCH /messages/{labelid}` with `move` | Works both ways, 120 to 175 ms. To move back to the inbox, use the inbox's own id from `GET /labels` |
 
-Testing these is the first piece of work, because it decides which mockup features are real.
+Not tested: whether read marks set here match the ones in the Notes client when the API runs
+on a different server from the person's mail server.
+
+What this changes:
+
+- Server search cannot be relied on, so ACMail does not offer it and searches its local copy.
+- No response carries a usable change marker, so the app cannot ask "what changed". It asks
+  for the newest page often, and compares the whole list less often to catch mail that was
+  deleted or moved somewhere else.
 
 Problems seen in some versions of the API, to design around:
 
-- Non-ASCII text sent as JSON arrives garbled. Test the MIME path with UTF-8 instead.
+- Non-ASCII text sent as JSON arrives garbled. Always write the message as MIME, which is fine.
 - `replyTo` does nothing. Set `In-Reply-To` and `References` in the MIME.
 - Put recipients in the draft's `to`, `copyto` and `bccto` lists, never in `POST /mime`.
 - The signature in Notes cannot be read. ACMail keeps its own.
 
+## Writing
+
+- Work is saved on this computer a moment after typing stops, and goes to Drafts on Domino
+  when the person leaves it.
+- A message waits 10 seconds before anything leaves. Closing the app sends it first.
+- A send is never repeated. If the answer is lost, the person is told to check Sent, because
+  sending again could deliver it twice.
+- Bcc goes only in the draft's own list, never in the message.
+- Quoted mail is cleaned the same way as mail being read, without its embedded pictures.
+- Opening a draft made in Notes keeps its words but not its formatting. People Notes saved by
+  name only can't be read back, so the person is told who to add again.
+
 ## Updates
 
-Push a `v*` tag, GitHub Actions builds and packs with Velopack,
-and the app checks GitHub Releases at launch behind a small progress window.
+Releases come from GitHub Actions. A `v*` tag on `main` runs the tests, packs the app with
+Velopack and publishes a GitHub release. People run `ACMail-win-Setup.exe` once. It installs
+for one Windows user and needs no administrator.
 
-One addition. A mail app stays open for days, so it also checks every few hours,
-downloads in the background, and shows "Restart to update".
+The app looks for a new version after its window is up, then every 4 hours, and downloads it
+in the background. Usually that is well under 1 MB. It goes in when the app is closed, so
+nobody waits for it and the next launch is the new version. "Restart to update" does it at
+once, in about 10 seconds. It is never installed at launch, where it would mean a long wait
+with nothing on screen.
 
-The repo is public, so the app reads releases without signing in and carries no token.
+The repo is public, so the app reads releases without signing in and carries no token. The
+check runs whichever window is open, so a version that can't sign in can still be replaced.
+
+Removing the app deletes the password, the local mail and the settings.
+
+To try an install or update without touching the real app, build with another `AppId` and
+`UpdateSource` (see `ACMail.App.csproj`).
 
 ## Security
 
 - The password goes only to the address the person entered, over HTTPS with certificate
   checks on. Redirects to another host are refused.
 - The token and message content are never logged.
-- The local database holds private mail. Encrypt it with a key protected by Windows
-  (DPAPI), and delete it on sign-out.
-- Message HTML is untrusted: sanitized, scripts off, no remote content, and links open in
-  the default browser.
+- The local database holds private mail. It is encrypted with a key protected by Windows
+  (DPAPI), and signing out deletes it.
+- A password Domino rejects is sent once, not retried, so it cannot lock the account.
+- Message HTML is untrusted. It is shown in a private-mode browser view with scripts off,
+  under a policy that blocks everything but the message itself. The app answers every request
+  the view makes, so nothing reaches the internet until the person asks for pictures, and
+  then only pictures over https. Web links open in the default browser; other kinds do
+  nothing.
 - Attachments are saved with the Windows "from the internet" mark, and never opened
   automatically.
 - Installers are unsigned, so SmartScreen may warn on first install.
 
 ## Order of work
 
-1. Test the untested calls above against a real server, and time them.
-2. Core: first-launch setup, sign in, sync, local store.
-3. Reading: list, message, search.
-4. Writing: reply, new message, attachments, undo send.
-5. Installer and updates.
+1. Done: first-launch setup, sign in, inbox sync, encrypted local store, and a plain window
+   with a list, search and message text.
+2. Done: the reading screen, with formatted mail, the New group, sent mail, folders, saving
+   attachments, and marking mail read or unread.
+3. Done: flag, move and delete, with undo for 10 seconds (Ctrl+Z). The Flagged list holds
+   flags set here, and flags set in Notes on messages whose text has been downloaded.
+4. Done: writing. New messages, replies and forwards in plain text, with files, a signature,
+   drafts, name suggestions from mail on this computer, and 10 seconds to undo a send.
+   Later: bold, lists and other formatting.
+5. Done: logo, installer and updates.

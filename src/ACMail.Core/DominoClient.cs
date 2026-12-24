@@ -1,0 +1,255 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace ACMail.Core;
+
+public enum DominoProblem { Unreachable, NotTrusted, NotDomino, WrongPassword, Refused }
+
+public sealed class DominoException(DominoProblem problem, string message) : Exception(message)
+{
+    public DominoProblem Problem { get; } = problem;
+}
+
+/// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
+public sealed record Folder(string Id, string Name)
+{
+    public static readonly Folder Inbox = new("inbox", "Inbox"), Sent = new("sent", "Sent"), Drafts = new("drafts", "Drafts"), Trash = new("trash", "Trash");
+}
+
+/// <summary>One row of a mail list.</summary>
+public sealed record MailEntry(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
+
+/// <summary>
+/// The calls ACMail makes to the Domino REST API. The token lives in this object only.
+/// After Domino rejects the password once, nothing more is sent with it: repeated failures
+/// could lock the account.
+/// </summary>
+public sealed class DominoClient : IDisposable
+{
+    private const string Pim = "api/pim-v1/";
+    private const string TrashView = "($SoftDeletions)";
+    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
+
+    private readonly HttpClient _http;
+    private readonly string _user, _password;
+    private readonly SemaphoreSlim _signingIn = new(1, 1);
+    private volatile string? _token;
+    private volatile bool _passwordRejected;
+
+    public DominoClient(Uri server, string user, string password, HttpMessageHandler? handler = null)
+    {
+        if (!IsAllowed(server)) throw new ArgumentException("The server address must start with https.", nameof(server));
+        _user = user;
+        _password = password;
+        // Redirects are never followed, so the password cannot be sent on to another host.
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All })
+        {
+            BaseAddress = new Uri(server.GetLeftPart(UriPartial.Authority) + "/"),
+            Timeout = Timeout.InfiniteTimeSpan // Each request sets its own.
+        };
+    }
+
+    /// <summary>https anywhere, or http on this computer for testing.</summary>
+    public static bool IsAllowed(Uri server) =>
+        server.IsAbsoluteUri && (server.Scheme == Uri.UriSchemeHttps || (server.Scheme == Uri.UriSchemeHttp && server.IsLoopback));
+
+    /// <summary>Signs in and returns the person's mail address.</summary>
+    public async Task<string> SignInAsync(CancellationToken ct = default)
+    {
+        await TokenAsync(null, ct);
+        var info = await JsonAsync("api/v1/userinfo", ct);
+        return Text(info?["email"]);
+    }
+
+    /// <summary>
+    /// Part of a mail list, newest first. A server that can't sort this list is asked for all of
+    /// it instead, so the answer can hold more rows than <paramref name="count"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<MailEntry>> ListAsync(Folder folder, int skip, int count, CancellationToken ct = default)
+    {
+        // Each view names its columns differently.
+        var mine = folder == Folder.Sent || folder == Folder.Drafts;
+        var (date, subject, person) = folder == Folder.Sent ? ("$62", "$65", "$82") : folder == Folder.Drafts ? ("$55", "$60", "$66")
+            : folder == Folder.Trash ? ("$68", "$74", "$102") : ("$70", "$73", "$93");
+        var path = Pim + (folder == Folder.Sent ? "sent?" : folder == Folder.Drafts ? "drafts?" : folder == Folder.Inbox ? "inbox?unread=true&"
+            : $"messages/{Uri.EscapeDataString(folder == Folder.Trash ? TrashView : folder.Id)}?unread=true&");
+        JsonNode? json;
+        try { json = await JsonAsync($"{path}count={count}&skip={skip}&column={date}&direction=des", ct); }
+        catch (DominoException e) when (e.Problem == DominoProblem.Refused && folder != Folder.Inbox)
+        {
+            if (skip > 0) return [];
+            json = await JsonAsync($"{path}count=10000", ct);
+        }
+        if (json is not JsonArray rows) throw new DominoException(DominoProblem.NotDomino, "Domino sent a mail list ACMail can't read.");
+        return rows.OfType<JsonObject>().Where(r => IsUnid(Text(r["@unid"]))).Select(r => new MailEntry(
+            Text(r["@unid"]).ToUpperInvariant(), Text(r[subject]), mine ? "To " + Names(r[person] ?? r["AltWho"]) : Names(r[person]),
+            MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true")).ToList();
+    }
+
+    /// <summary>The person's own folders, and the id to use for moving mail to the inbox. This is a slow call for Domino, so ask rarely.</summary>
+    public async Task<(string InboxId, IReadOnlyList<Folder> Own)> FoldersAsync(CancellationToken ct = default)
+    {
+        var folders = (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>()
+            .Where(l => Text(l["isFolder"]) == "true" && Text(l["FolderId"]) != "" && Text(l["View"]) != "").ToList();
+        return (Text(folders.FirstOrDefault(l => Text(l["View"]).Contains("($Inbox)"))?["FolderId"]),
+            // Names in parentheses are Domino's own views.
+            folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList());
+    }
+
+    public Task SetUnreadAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "unreadOn" : "unreadOff", unid, ct);
+    public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "quickFlagOn" : "quickFlagOff", unid, ct);
+    /// <summary>Moves a message to Domino's trash, or back out of it.</summary>
+    public Task SetDeletedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "softDeleteOn" : "softDeleteOff", unid, ct);
+    public Task MoveAsync(string unid, string folderId, CancellationToken ct = default) => ChangeAsync($"messages/{Uri.EscapeDataString(folderId)}", "move", unid, ct);
+
+    private async Task ChangeAsync(string path, string change, string unid, CancellationToken ct)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, () => JsonBody(new JsonObject { [change] = new JsonArray(unid) }));
+    }
+
+    /// <summary>
+    /// Creates an empty draft on Domino and returns its id. The people go in as lists here,
+    /// because Domino builds what outside recipients see from these, not from the MIME.
+    /// </summary>
+    public async Task<string> CreateDraftAsync(string from, OutgoingMail mail, CancellationToken ct = default)
+    {
+        var reply = Parse(await SendAsync(HttpMethod.Post, Pim + "message", "application/json", ct, () => JsonBody(People(from, mail))));
+        var unid = Text(reply?["@unid"]) is { Length: > 0 } id ? id : Text(reply?["unid"]) is { Length: > 0 } plain ? plain : Text((reply?["@meta"] as JsonObject)?["unid"]);
+        return IsUnid(unid) ? unid.ToUpperInvariant() : throw new DominoException(DominoProblem.NotDomino, "Domino did not save the draft.");
+    }
+
+    /// <summary>Puts the message into a draft, and sends it when asked to. A send is never repeated here: the person decides that.</summary>
+    public async Task WriteDraftAsync(string unid, string from, OutgoingMail mail, bool send, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        var mime = Convert.ToBase64String(mail.Mime(from));
+        await SendAsync(HttpMethod.Put, $"{Pim}message/{unid}/mime{(send ? "?send=true" : "")}", "application/json", ct,
+            () => new StringContent(mime, Encoding.ASCII, "text/base64"), ForFiles);
+    }
+
+    private static JsonObject People(string from, OutgoingMail mail)
+    {
+        static JsonArray List(IEnumerable<string> people) => new(people.Select(p => (JsonNode)p).ToArray());
+        var draft = new JsonObject
+        {
+            ["from"] = from, ["to"] = List(mail.To), ["subject"] = mail.Subject,
+            ["body"] = new JsonObject { ["content-type"] = "text/html; charset=utf-8", ["encoding"] = "Base64", ["message"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(mail.Html())) }
+        };
+        if (mail.Cc.Count > 0) draft["copyto"] = List(mail.Cc);
+        if (mail.Bcc.Count > 0) draft["bccto"] = List(mail.Bcc);
+        return draft;
+    }
+
+    public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid) || name is "." or "..") throw new ArgumentException("Not an attachment.");
+        var file = await SendAsync(HttpMethod.Get, $"{Pim}attachments/{unid}/{Uri.EscapeDataString(name)}", "*/*", ct, limit: ForFiles);
+        return file.Length > 0 ? file : throw new DominoException(DominoProblem.Refused, "Domino sent an empty file.");
+    }
+
+    private static string Names(JsonNode? value) =>
+        value is JsonArray many ? string.Join(", ", many.Select(n => MessageParser.DisplayName(Text(n))).Where(n => n != "")) : MessageParser.DisplayName(Text(value));
+
+    public async Task<MessageContent> MessageAsync(string unid, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        var document = await JsonAsync($"{Pim}message/{unid}", ct) as JsonObject
+            ?? throw new DominoException(DominoProblem.NotDomino, "Domino sent a message ACMail can't read.");
+        if (MessageParser.HasSender(document)) return MessageParser.FromDocument(document);
+        // Mail from outside keeps its headers in the original MIME, not in the document.
+        var mime = await SendAsync(HttpMethod.Get, $"{Pim}message/{unid}/mime", "text/plain", ct);
+        return MessageParser.FromMime(mime) is { } content ? content with { Flagged = MessageParser.IsFlagged(document) } : MessageParser.FromDocument(document);
+    }
+
+    private async Task<JsonNode?> JsonAsync(string path, CancellationToken ct) =>
+        Parse(await SendAsync(HttpMethod.Get, path, "application/json", ct));
+
+    private async Task<byte[]> SendAsync(HttpMethod method, string path, string accept, CancellationToken ct, Func<HttpContent>? content = null, TimeSpan? limit = null)
+    {
+        var token = await TokenAsync(null, ct);
+        for (var again = false; ; again = true)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Accept.ParseAdd(accept);
+            request.Content = content?.Invoke(); // Made afresh for a second try, since sending uses it up.
+            var (status, body) = await ExchangeAsync(request, limit ?? Usual, ct);
+            if (status == HttpStatusCode.Unauthorized && !again) { token = await TokenAsync(token, ct); continue; }
+            if ((int)status is >= 200 and < 300) return body;
+            throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).");
+        }
+    }
+
+    /// <summary>The current token, or a new one when there is none or <paramref name="expired"/> is the current one.</summary>
+    private async Task<string> TokenAsync(string? expired, CancellationToken ct)
+    {
+        if (_token is { } current && current != expired) return current;
+        await _signingIn.WaitAsync(ct);
+        try
+        {
+            if (_token is { } other && other != expired) return other;
+            if (_passwordRejected) throw WrongPassword();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/auth")
+            {
+                Content = JsonBody(new JsonObject { ["username"] = _user, ["password"] = _password })
+            };
+            var (status, body) = await ExchangeAsync(request, Usual, ct);
+            if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                _passwordRejected = true;
+                throw WrongPassword();
+            }
+            if ((int)status >= 500) throw new DominoException(DominoProblem.Unreachable, "Domino is having trouble. Try again in a few minutes.");
+            var token = (int)status is >= 200 and < 300 ? Text((Parse(body) as JsonObject)?["bearer"]) : "";
+            if (token == "") throw new DominoException(DominoProblem.NotDomino, "That address answered, but it isn't a Domino REST API. Check it with whoever runs your Domino server.");
+            return _token = token;
+        }
+        finally { _signingIn.Release(); }
+    }
+
+    private async Task<(HttpStatusCode Status, byte[] Body)> ExchangeAsync(HttpRequestMessage request, TimeSpan limit, CancellationToken ct)
+    {
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timed.CancelAfter(limit);
+        try
+        {
+            using var response = await _http.SendAsync(request, timed.Token);
+            return (response.StatusCode, await response.Content.ReadAsByteArrayAsync(timed.Token));
+        }
+        catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.SecureConnectionError)
+        {
+            throw new DominoException(DominoProblem.NotTrusted, "The server's security certificate isn't trusted, so nothing was sent.");
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.");
+        }
+    }
+
+    private static StringContent JsonBody(JsonNode body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+    private static DominoException WrongPassword() => new(DominoProblem.WrongPassword,
+        "Domino did not accept that password. This is your Domino internet password, which can differ from your Notes ID password.");
+
+    private static JsonNode? Parse(byte[] body)
+    {
+        try { return JsonNode.Parse(body); }
+        catch (JsonException) { return null; }
+    }
+
+    private static bool IsUnid(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
+
+    internal static string Text(JsonNode? value) => value switch
+    {
+        null => "",
+        JsonArray list => string.Join(", ", list.Select(Text).Where(t => t != "")),
+        JsonObject => "",
+        _ => value.ToString()
+    };
+
+    public void Dispose() => _http.Dispose();
+}

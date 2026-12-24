@@ -103,7 +103,7 @@ public partial class App : Application
         window.Close();
     }
 
-    // ---- by the clock
+    // ---- in the system tray
 
     /// <summary>Saves a choice and puts it to use everywhere.</summary>
     public void Change(Preferences next)
@@ -183,7 +183,7 @@ public partial class App : Application
         _current?.Hide();
         _hiddenAt = DateTime.UtcNow;
         if (Preferences.ToldAboutRunning) return;
-        Notify("ACMail is still running", "It stays by the clock, so it can tell you about new mail. Right-click its icon to quit.");
+        Notify("ACMail is still running", "It is running in the background, in the system tray. Right-click its icon there to quit.");
         Change(Preferences with { ToldAboutRunning = true });
     }
 

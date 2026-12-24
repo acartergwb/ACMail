@@ -28,7 +28,8 @@ internal sealed class FakeDomino : HttpMessageHandler
     /// <summary>Runs after a list has been read, before it is sent.</summary>
     public Func<Task> AfterList = () => Task.CompletedTask;
     public List<string> NewFolders = [];
-    public bool RefusesFolders;
+    public bool RefusesFolders, RefusesDirectory;
+    public int DirectoryReads;
     public bool SortsOtherLists = true, RefusesDrafts;
     public string Password = "right";
     public string Token = "token-1";
@@ -45,9 +46,18 @@ internal sealed class FakeDomino : HttpMessageHandler
         {
             Interlocked.Increment(ref SignIns);
             var sent = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+            if (sent["scope"] != null && RefusesDirectory) return new(HttpStatusCode.Unauthorized);
             return (string?)sent["password"] == Password ? Json(new JsonObject { ["bearer"] = Token }) : new(HttpStatusCode.Unauthorized);
         }
         if (request.Headers.Authorization?.Parameter != Token) return new(HttpStatusCode.Unauthorized);
+        if (path == "/api/v1/query")
+        {
+            DirectoryReads++;
+            return Json(new JsonArray(
+                new JsonObject { ["FirstName"] = "Dana", ["LastName"] = "Ruiz", ["FullName"] = new JsonArray("CN=Dana Ruiz/O=Company", "dr"), ["ShortName"] = new JsonArray("DRUIZ"), ["InternetAddress"] = "Dana@company.example" },
+                new JsonObject { ["FullName"] = "CN=Front Desk/O=Company", ["ShortName"] = "KIOSK", ["InternetAddress"] = "desk@company.example" },
+                new JsonObject { ["FirstName"] = "No", ["LastName"] = "Address", ["InternetAddress"] = "" }));
+        }
         if (path == "/api/v1/userinfo") return Json(new JsonObject { ["email"] = "sam@company.example" });
         if (request.Method == HttpMethod.Post && path == "/api/pim-v1/label")
         {

@@ -30,6 +30,8 @@ public sealed record MailEntry(string Unid, string Subject, string Sender, DateT
 public sealed class DominoClient : IDisposable
 {
     private const string Pim = "api/pim-v1/";
+    private const string Directory = "directory";
+    private const int MaxPeople = 5000;
     private const string TrashView = "($SoftDeletions)";
     private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
 
@@ -97,6 +99,32 @@ public sealed class DominoClient : IDisposable
         return (Text(folders.FirstOrDefault(l => Text(l["View"]).Contains("($Inbox)"))?["FolderId"]),
             // Names in parentheses are Domino's own views.
             folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList());
+    }
+
+    /// <summary>
+    /// Everyone in the company directory, or null when this server or person may not read it.
+    /// The directory needs a sign-in of its own. A refusal there says nothing about the password.
+    /// </summary>
+    public async Task<IReadOnlyList<Person>?> PeopleAsync(CancellationToken ct = default)
+    {
+        await TokenAsync(null, ct); // Never tried with a password that hasn't just worked.
+        var (status, body) = await PostAsync("api/v1/auth", null, new JsonObject { ["username"] = _user, ["password"] = _password, ["scope"] = Directory });
+        if ((int)status is < 200 or >= 300 || Text((Parse(body) as JsonObject)?["bearer"]) is not { Length: > 0 } token) return null;
+        (status, body) = await PostAsync($"api/v1/query?dataSource={Directory}&action=execute&count={MaxPeople}", token, new JsonObject { ["query"] = "Form = 'Person'", ["mode"] = "default" });
+        if ((int)status is < 200 or >= 300 || Parse(body) is not JsonArray rows) return null;
+        return rows.OfType<JsonObject>().Select(r =>
+        {
+            var name = $"{Text(r["FirstName"])} {Text(r["LastName"])}".Trim();
+            if (name == "") name = MessageParser.DisplayName(Text(r["FullName"] is JsonArray all ? all.FirstOrDefault() : r["FullName"]));
+            return new Person(name, OutgoingMail.BareAddress(Text(r["InternetAddress"])), Text(r["ShortName"]).Replace(",", ""));
+        }).Where(p => p.Name != "" && OutgoingMail.Address(p.Address) != null).ToList();
+
+        async Task<(HttpStatusCode, byte[])> PostAsync(string path, string? token, JsonObject json)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonBody(json) };
+            if (token != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return await ExchangeAsync(request, Usual, ct);
+        }
     }
 
     public Task CreateFolderAsync(string name, CancellationToken ct = default) =>

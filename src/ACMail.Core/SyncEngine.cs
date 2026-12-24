@@ -16,8 +16,8 @@ public sealed record SyncStatus(SyncState State, string Text);
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
-    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1);
+    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id", DirectoryAsked = "directory asked";
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
 
     private readonly SemaphoreSlim _askedFor = new(0);
     private DateTime _lastCompare = DateTime.MinValue;
@@ -84,6 +84,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 // The inbox matters more than these. They are asked for again at the next full check.
                 log($"folders or drafts refused: {e.Problem}");
             }
+            await FetchDirectoryAsync(ct);
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }
@@ -95,6 +96,19 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     /// <summary>The person's own folders, as of the last full check.</summary>
     public static IReadOnlyList<Folder> Folders(MailStore store) => store.Fact(FolderList) is { } saved ? JsonSerializer.Deserialize<List<Folder>>(saved)! : [];
+
+    /// <summary>Once a day. When it is refused, the people from mail on this computer are suggested instead.</summary>
+    private async Task FetchDirectoryAsync(CancellationToken ct)
+    {
+        if (long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
+        IReadOnlyList<Person>? people;
+        // Mail matters more. This is tried again at the next full check.
+        try { people = await domino.PeopleAsync(ct); }
+        catch (DominoException e) { log($"directory: {e.Problem}"); return; }
+        if (people is { Count: > 0 }) store.SaveDirectory(people);
+        store.SetFact(DirectoryAsked, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+        log(people == null ? "directory: not available" : $"directory: {people.Count} people");
+    }
 
     private async Task FetchFoldersAsync(CancellationToken ct)
     {

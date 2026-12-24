@@ -111,7 +111,7 @@ public partial class MainWindow
     private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
     {
         (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
-        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 6), MyDomain);
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), MyDomain);
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;

@@ -27,7 +27,7 @@ internal sealed class FakeDomino : HttpMessageHandler
     public List<Mail> Inbox = [], Projects = [], Trash = [];
     /// <summary>Runs after a list has been read, before it is sent.</summary>
     public Func<Task> AfterList = () => Task.CompletedTask;
-    public bool SortsOtherLists = true;
+    public bool SortsOtherLists = true, RefusesDrafts;
     public string Password = "right";
     public string Token = "token-1";
     public int SignIns, MessageReads, Lists;
@@ -67,6 +67,7 @@ internal sealed class FakeDomino : HttpMessageHandler
         HttpResponseMessage? list = null;
         lock (Inbox)
         {
+            if (path.EndsWith("/drafts")) return RefusesDrafts ? new(HttpStatusCode.InternalServerError) : Json(new JsonArray(Drafts.Select(d => (JsonNode)new JsonObject { ["@unid"] = d.Key, ["$62"] = "2030-01-01T00:00:00Z", ["$60"] = (string?)d.Value.People["subject"] }).ToArray()));
             if (path.EndsWith("/labels")) return Json(new JsonArray(Label("IN", "($Inbox)", true), Label("F1", "Projects", true), Label("V1", "By size", false)));
             if (path.EndsWith("/inbox")) { Lists++; list = List(Inbox, request, true); }
             if (list == null)

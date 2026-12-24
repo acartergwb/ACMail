@@ -209,4 +209,13 @@ public sealed class SyncTests : IDisposable
         await _sync.SetFlaggedAsync(Newest, false, Ct);
         Assert.Single(_store.List(MailStore.Flagged, 0, 10));
     }
+
+    [Fact]
+    public async Task The_inbox_syncs_even_when_drafts_are_refused()
+    {
+        _domino.RefusesDrafts = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(120, _store.Count(Folder.Inbox));
+        Assert.Empty(_store.WithoutBody(200, 10, true));
+    }
 }

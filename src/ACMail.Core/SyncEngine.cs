@@ -65,10 +65,18 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 if (store.Replace(Folder.Inbox, inbox)) MailChanged?.Invoke();
                 _lastCompare = DateTime.UtcNow;
             }
-            var (inboxId, own) = await domino.FoldersAsync(ct);
-            store.SetFact(InboxId, inboxId);
-            store.SetFact(FolderList, JsonSerializer.Serialize(own));
-            await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
+            try
+            {
+                var (inboxId, own) = await domino.FoldersAsync(ct);
+                store.SetFact(InboxId, inboxId);
+                store.SetFact(FolderList, JsonSerializer.Serialize(own));
+                await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
+            }
+            catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
+            {
+                // The inbox matters more than these. They are asked for again at the next full check.
+                log($"folders or drafts refused: {e.Problem}");
+            }
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }

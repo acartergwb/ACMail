@@ -31,11 +31,15 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
-    public async Task First_sync_copies_every_message()
+    public async Task First_sync_lists_everything_and_copies_recent_text()
     {
+        for (var n = 1; n <= 300; n++) _domino.Inbox.Add(new(-n));
         await _sync.SyncOnceAsync(Ct);
-        Assert.Equal(120, _store.Count());
-        Assert.Empty(_store.WithoutBody(10, true));
+        Assert.Equal(420, _store.Count());
+        Assert.Empty(_store.WithoutBody(200, 10, true));
+        // 200 copied, plus one message read twice to check that downloading keeps mail unread.
+        Assert.Equal(201, _domino.MessageReads);
+        Assert.Null(_store.Content((-300).ToString("X32")));
         Assert.Equal(12, _store.List(0, 200).Count(m => m.Unread));
         Assert.Equal("Body of message 7", _store.Content(7.ToString("X32"))!.Text);
     }
@@ -47,10 +51,21 @@ public sealed class SyncTests : IDisposable
         var before = _domino.MessageReads;
         _domino.Inbox.Add(new(121));
         _domino.Inbox[119].Unread = false;
+        var lists = _domino.Lists;
         await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(lists + 1, _domino.Lists);
         Assert.Equal(before + 1, _domino.MessageReads);
         Assert.Equal(121, _store.Count());
         Assert.False(_store.List(1, 1)[0].Unread);
+    }
+
+    [Fact]
+    public async Task Recent_mail_deleted_elsewhere_goes_at_the_next_check()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _domino.Inbox.RemoveAt(115);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(119, _store.Count());
     }
 
     [Fact]
@@ -70,7 +85,7 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         // Only the one message used for the check lost its mark.
         Assert.Equal(11, _domino.Inbox.Count(m => m.Unread));
-        Assert.Equal(11, _store.WithoutBody(50, true).Count);
+        Assert.Equal(11, _store.WithoutBody(200, 50, true).Count);
     }
 
     [Fact]

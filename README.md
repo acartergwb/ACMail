@@ -3,8 +3,8 @@
 A fast Windows mail app for HCL Domino, written in C# / .NET 10. It talks to Domino
 through the Domino REST API and updates itself from GitHub Releases.
 
-Status: early. It signs in, copies the inbox into an encrypted local database, keeps it up
-to date, and lets you read and search it as plain text. It cannot send or change mail yet.
+Status: early. It signs in, keeps the inbox in an encrypted local database, checks
+for new mail, and lets you read and search it as plain text. It cannot send or change mail yet.
 The plan is in [docs/design.md](docs/design.md).
 
 You need a Domino server with the REST API and its PIM module turned on. ACMail asks for

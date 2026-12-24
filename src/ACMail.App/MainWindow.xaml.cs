@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<StoredMessage> _rows = [];
     private Task _syncing = Task.CompletedTask;
     private int _wanted = PageSize, _loads;
-    private string? _open;
+    private string? _open, _fetching;
     private bool _synced, _filling;
 
     public MainWindow(DataFolder data, Account account, DominoClient domino)
@@ -108,10 +108,25 @@ public partial class MainWindow : Window
     {
         if (_open is not { } unid) return;
         var content = await Task.Run(() => _store.Content(unid));
+        var missing = "Getting this message.";
+        if (content == null && _fetching != unid)
+        {
+            // Older mail is only downloaded when it is opened.
+            _fetching = unid;
+            if (unid == _open) ReadText.Text = missing;
+            try
+            {
+                content = await Task.Run(() => _domino.MessageAsync(unid, _closing.Token));
+                await Task.Run(() => _store.SaveContent(unid, content));
+            }
+            catch (OperationCanceledException) { return; }
+            catch (DominoException e) { missing = e.Message; }
+            finally { if (_fetching == unid) _fetching = null; }
+        }
         if (unid != _open) return;
         ReadTo.Text = content == null ? "" : "To " + content.To + (content.Cc == "" ? "" : ", cc " + content.Cc);
         ReadFiles.Text = content?.Attachments.Count > 0 ? "Files: " + string.Join(", ", content.Attachments) : "";
-        var text = content == null ? "This message isn't on this computer yet." : content.Text == "" ? "This message has no text." : content.Text;
+        var text = content == null ? missing : content.Text == "" ? "This message has no text." : content.Text;
         if (ReadText.Text != text) ReadText.Text = text;
     }
 
@@ -137,13 +152,12 @@ public partial class MainWindow : Window
 
     private async void OnSignOut(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Sign out of ACMail? This removes your password and the copy of your mail from this computer. Your mail on Domino is not affected.",
+        if (MessageBox.Show(this, "Sign out of ACMail? This removes your password and the copy of your mail from this computer. Your mail on Domino is not affected, and the server address is remembered.",
                 "Sign out", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         SignOutButton.IsEnabled = false;
         _closing.Cancel();
         await _syncing;
-        _data.SignOut(_account);
-        ((App)Application.Current).ShowSetup(null, null);
+        ((App)Application.Current).ShowSetup(_data.SignOut(_account), null);
     }
 }
 

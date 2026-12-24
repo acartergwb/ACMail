@@ -21,7 +21,7 @@ internal sealed class FakeDomino : HttpMessageHandler
     public List<Mail> Inbox = [];
     public string Password = "right";
     public string Token = "token-1";
-    public int SignIns, MessageReads;
+    public int SignIns, MessageReads, Lists;
     public bool ReadingMarksRead;
     public HashSet<string> Broken = [];
     public Func<HttpRequestMessage, HttpResponseMessage?> Before = _ => null;
@@ -42,6 +42,7 @@ internal sealed class FakeDomino : HttpMessageHandler
         {
             if (path.EndsWith("/inbox"))
             {
+                Lists++;
                 var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
                 return Json(new JsonArray(Inbox.OrderByDescending(m => m.Date).Skip(int.Parse(query["skip"]!)).Take(int.Parse(query["count"]!)).Select(m => (JsonNode)new JsonObject
                 {

@@ -323,4 +323,46 @@ public sealed class SyncTests : IDisposable
         Assert.Contains("directory: Unreachable", _log);
         Assert.Empty(_store.WithoutBody(200, 10, true));
     }
+
+    [Fact]
+    public async Task Only_new_unread_mail_is_announced_and_only_once()
+    {
+        var told = new List<string>();
+        _sync.MailArrived += list => told.AddRange(list.Select(m => m.Subject));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(told); // The first copy is old mail.
+        _domino.Inbox.Add(new(200) { Unread = true });
+        _domino.Inbox.Add(new(201));
+        _domino.Inbox.Add(new(-50) { Unread = true }); // Old mail put back in the inbox.
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(["Subject 200"], told);
+        Assert.Equal(1, _store.UnreadSince(Folder.Inbox, new FakeDomino.Mail(150).Date));
+    }
+
+    [Fact]
+    public async Task A_fresh_copy_keeps_unsent_work_and_announces_nothing()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _store.SaveDraft(new Draft(0, null, OutgoingMail.New("") with { Subject = "Precious" }, DateTimeOffset.UtcNow));
+        var told = 0;
+        _sync.MailArrived += _ => told++;
+        _store.StartOver();
+        Assert.Equal(0, _store.Count(Folder.Inbox));
+        Assert.Empty(_store.Search("subject", 0, 10));
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((120, 0), (_store.Count(Folder.Inbox), told));
+        Assert.Equal("Precious", Assert.Single(_store.Drafts()).Mail.Subject);
+        Assert.NotEmpty(_store.Search("subject", 0, 10));
+    }
+
+    [Fact]
+    public async Task A_changed_password_is_used_from_then_on()
+    {
+        var domino = new DominoClient(FakeDomino.Address, "sam", "old", _domino);
+        await Assert.ThrowsAsync<DominoException>(() => domino.SignInAsync(Ct));
+        domino.UsePassword("right");
+        Assert.Equal("sam@company.example", await domino.SignInAsync(Ct));
+    }
 }

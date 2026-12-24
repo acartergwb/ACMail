@@ -44,6 +44,7 @@
       </DataTemplate.Triggers>
     </DataTemplate>
   </Window.Resources>
+  <Window.TaskbarItemInfo><TaskbarItemInfo x:Name="Taskbar"/></Window.TaskbarItemInfo>
   <Window.InputBindings>
     <KeyBinding Key="K" Modifiers="Control" Command="ApplicationCommands.Find"/>
     <KeyBinding Key="F5" Command="NavigationCommands.Refresh"/>
@@ -143,7 +144,7 @@
                   <TextBlock x:Name="Sender" Text="{Binding Message.Sender}" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <TextBlock x:Name="Subject" Text="{Binding Message.Subject}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding Message.Preview}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
+                <TextBlock Text="{Binding Message.Preview}" Visibility="{DynamicResource PreviewLine}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
               </StackPanel>
             </DockPanel>
             <DataTemplate.Triggers>

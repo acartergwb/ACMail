@@ -12,7 +12,7 @@ public partial class MainWindow
     private const string LocalId = "local:";
 
     private readonly Outbox _outbox;
-    private readonly DispatcherTimer _sendTimer = new() { Interval = UndoFor };
+    private readonly DispatcherTimer _sendTimer = new();
     private ComposeView? _compose;
     /// <summary>Where the message being written is kept: its id here, and its id on Domino if it came from there.</summary>
     private long _draftId;
@@ -24,6 +24,10 @@ public partial class MainWindow
     /// <summary>Drafts being sent or saved right now. They aren't listed, so nobody can open one and send it twice.</summary>
     private readonly HashSet<long> _onTheWay = [];
 
+    /// <summary>Something is being written, sent or saved.</summary>
+    public bool IsBusy => _compose != null || _toSend != null || !_writing.IsCompleted;
+
+    private string ReplySignature => Chosen.SignReplies ? _data.Signature : "";
     private string MyDomain => _account.Email.Split('@')[^1];
 
     private static MailRow LocalRow(Draft draft) => new(new StoredMessage(LocalId + draft.Id.ToString(CultureInfo.InvariantCulture), draft.Mail.Subject,
@@ -31,7 +35,9 @@ public partial class MainWindow
 
     // ---- starting
 
-    private async void OnNew(object sender, ExecutedRoutedEventArgs e)
+    private void OnNew(object sender, ExecutedRoutedEventArgs e) => NewMessage();
+
+    public async void NewMessage()
     {
         await CloseComposeAsync();
         StartCompose(OutgoingMail.New(_data.Signature), false);
@@ -45,7 +51,7 @@ public partial class MainWindow
     {
         if (_open is not { } message || _shown is not { } content) return;
         await CloseComposeAsync();
-        var reply = OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature);
+        var reply = OutgoingMail.Reply(message, content, all, _account.Email, ReplySignature);
         StartCompose(reply, true);
         if (reply.To.Count == 0) _compose!.Warn($"Domino has no email address for {message.Sender}, so add it yourself.");
         else if (all && WithoutAddress(content.To, content.Cc) is { Length: > 0 } missing) _compose!.Warn($"Not on this reply, because Domino gives no email address for them: {missing}");
@@ -63,7 +69,7 @@ public partial class MainWindow
         if (_open is not { } message || _shown is not { } content) return;
         await CloseComposeAsync();
         if (await FilesAsync(message.Unid, content) is not { } files) return;
-        if (_open?.Unid == message.Unid) StartCompose(OutgoingMail.Forward(message, content, _data.Signature) with { Files = files }, false);
+        if (_open?.Unid == message.Unid) StartCompose(OutgoingMail.Forward(message, content, ReplySignature) with { Files = files }, false);
     }
 
     /// <summary>Opens a draft to go on with it.</summary>
@@ -117,7 +123,7 @@ public partial class MainWindow
     private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
     {
         (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
-        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, MyDomain);
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, MyDomain) { CheckSpelling = Chosen.CheckSpelling };
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;
@@ -126,14 +132,6 @@ public partial class MainWindow
         Start.Visibility = Visibility.Hidden;
         ComposeSlot.Content = view;
         ComposeSlot.Visibility = Visibility.Visible;
-    }
-
-    private void EditSignature(ComposeView? view)
-    {
-        var window = new SignatureWindow(_data.Signature) { Owner = this };
-        if (window.ShowDialog() != true) return;
-        view?.ReplaceSignature(_data.Signature, window.Signature);
-        _data.Signature = window.Signature;
     }
 
     // ---- keeping
@@ -207,6 +205,8 @@ public partial class MainWindow
     private async void Send()
     {
         if (_compose == null) return;
+        if (Chosen.AskOutside && _compose.Outside is { Count: > 0 } outside && MessageBox.Show(this, $"This goes outside the company, to:\n\n{string.Join("\n", outside)}\n\nSend it?",
+                "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var draft = KeepDraft();
         var isReply = _isReply;
         HideCompose();
@@ -214,8 +214,10 @@ public partial class MainWindow
         if (_toSend != null) SendNow();
         _toSend = (draft, isReply);
         _onTheWay.Add(draft.Id);
-        ShowToast("Sent", UndoSendAsync);
-        _sendTimer.Start();
+        var undoFor = TimeSpan.FromSeconds(Chosen.UndoSeconds);
+        ShowToast("Sent", undoFor > TimeSpan.Zero ? UndoSendAsync : null, undoFor > TimeSpan.Zero ? undoFor : null);
+        _sendTimer.Interval = undoFor;
+        if (undoFor > TimeSpan.Zero) _sendTimer.Start(); else SendNow();
         await ReloadAsync();
     }
 
@@ -268,6 +270,14 @@ public partial class MainWindow
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_closingDown && !_leaving) { e.Cancel = true; return; }
+        if (Chosen.KeepRunning && !App.Quitting && !App.WindowsIsClosing && !_leaving)
+        {
+            // What is being written stays as it is, and what is waiting to be sent goes at its time.
+            e.Cancel = true;
+            await Dispatcher.Yield();
+            App.HideCurrent();
+            return;
+        }
         if (_leaving || (_compose == null && _toSend == null && _writing.IsCompleted)) return;
         // Out of the way at once, but the app stays until a message on its way out has gone.
         e.Cancel = true;
@@ -283,7 +293,7 @@ public partial class MainWindow
             if (MessageBox.Show(this, $"You have a message that failed to send. If you close ACMail now, it won't be sent.\n\n{Status.Text}\n\nClose anyway?",
                     "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
-                _closingDown = ((App)Application.Current).UpdateOnExit = false;
+                (_closingDown, App.Quitting, App.AfterUpdate) = (false, false, AfterUpdate.StayClosed);
                 UpdateButton.IsEnabled = true;
                 return;
             }

@@ -163,11 +163,15 @@ Releases come from GitHub Actions. A `v*` tag on `main` runs the tests, packs th
 Velopack and publishes a GitHub release. People run `ACMail-win-Setup.exe` once. It installs
 for one Windows user and needs no administrator.
 
-The app looks for a new version after its window is up, then every 4 hours, and downloads it
+The app looks for a new version once it is running, then every 4 hours, and downloads it
 in the background. Usually that is well under 1 MB. It goes in when the app is closed, so
 nobody waits for it and the next launch is the new version. "Restart to update" does it at
 once, in about 10 seconds. It is never installed at launch, where it would mean a long wait
 with nothing on screen.
+
+Closing the window usually only hides ACMail, so a version also goes in after it has been
+hidden for 5 minutes with nothing being written or sent, and it comes back hidden. Each
+version gets one such try, so one that won't install can't restart the app over and over.
 
 The repo is public, so the app reads releases without signing in and carries no token. The
 check runs whichever window is open, so a version that can't sign in can still be replaced.
@@ -194,6 +198,19 @@ To try an install or update without touching the real app, build with another `A
   automatically.
 - Installers are unsigned, so SmartScreen may warn on first install.
 
+## Running by the clock
+
+- One copy runs for each data folder. Starting ACMail again brings that one forward.
+- Closing the window hides it, unless that is turned off in Settings. Quit is on the icon by
+  the clock. Quitting sends anything still waiting for its undo time.
+- Notifications are for unread mail that arrived since the last check, and only while ACMail
+  isn't the window in use. The count on the taskbar is unread mail since it last was, not all
+  unread mail: many people leave a lot of it.
+- "Start when I sign in to Windows" is an entry in the person's own startup list. Removing the
+  app removes it.
+- Settings are in `preferences.json` beside the mail, and stay after signing out. A damaged
+  file gives the usual settings, and only the listed times between checks are accepted.
+
 ## Order of work
 
 1. Done: first-launch setup, sign in, inbox sync, encrypted local store, and a plain window
@@ -210,3 +227,4 @@ To try an install or update without touching the real app, build with another `A
 6. Done: a calmer window, with one color for everything around the mail list, count badges,
    unread dots, red flags, a start screen and New folder.
 7. Done: a refresh button, pictures inside messages, and people from the company directory.
+8. Done: settings, notifications, and running by the clock.

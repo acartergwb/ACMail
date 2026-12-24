@@ -35,8 +35,21 @@ public sealed class DataFolder
         set => File.WriteAllText(SignatureFile, value.Trim());
     }
 
+    private string PreferencesFile => Path.Combine(_path, "preferences.json");
+
+    public Preferences LoadPreferences()
+    {
+        try { return Preferences.Parse(File.ReadAllText(PreferencesFile)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(); }
+    }
+
+    public void SavePreferences(Preferences preferences) => File.WriteAllText(PreferencesFile, preferences.ToJson());
+
     private string SignatureFile => Path.Combine(_path, "signature.txt");
     public string MailFile => Path.Combine(_path, "mail.db");
+
+    /// <summary>How much room the local mail takes, in bytes.</summary>
+    public long MailSize => new[] { MailFile, MailFile + "-wal" }.Select(f => new FileInfo(f)).Where(f => f.Exists).Sum(f => f.Length);
 
     public Account? LoadAccount()
     {

@@ -719,7 +719,7 @@ public partial class MainWindow : Window
 
     private async Task DeleteAsync()
     {
-        if (_open is not { } message || Home is not { } home) return;
+        if (_open is not { } message || Home is not { } home || !AskToDelete(1)) return;
         await LeaveListAsync(message, () => _sync.DeleteAsync([message.Unid], home, _closing.Token), "Moved to Trash", () => _sync.RestoreAsync([message.Unid], home, _closing.Token));
     }
 

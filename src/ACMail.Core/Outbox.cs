@@ -34,7 +34,7 @@ public sealed class Outbox(DominoClient domino, MailStore store, string me)
     /// <summary>Removes a copy that has been replaced. If that fails, an extra draft is left behind, which does no harm.</summary>
     private async Task TryDeleteAsync(string unid, CancellationToken ct)
     {
-        try { await domino.SetDeletedAsync(unid, true, ct); }
+        try { await domino.SetDeletedAsync([unid], true, ct); }
         catch (DominoException) { }
     }
 }

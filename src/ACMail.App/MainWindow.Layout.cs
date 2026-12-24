@@ -62,7 +62,6 @@ public partial class MainWindow
         Grid.SetColumnSpan(Toast, over ? 2 : 1);
 
         MenuButton.Visibility = ShortNewButton.Visibility = When(_hasMenu);
-        SearchKeys.Visibility = When(!_hasMenu);
         SearchLine.Margin = _hasMenu ? new Thickness(7, 0, 12, 0) : new Thickness(13, 0, 12, 0);
         ShowFolderName();
         ShowTrouble();
@@ -127,11 +126,14 @@ public partial class MainWindow
 
     private void CanGoBack(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = _shared && PaneOpen;
+        e.CanExecute = IsPicking || (_shared && PaneOpen);
         e.ContinueRouting = !e.CanExecute;
     }
 
-    private async void OnBack(object sender, RoutedEventArgs e) => await GoBackAsync();
+    private async void OnBack(object sender, RoutedEventArgs e)
+    {
+        if (IsPicking) Messages.UnselectAll(); else await GoBackAsync();
+    }
 
     /// <summary>Anything being written goes to Drafts, as it does when another message is opened.</summary>
     private async Task GoBackAsync()
@@ -145,8 +147,14 @@ public partial class MainWindow
     }
 
     /// <summary>Where picking a message covers the list, the arrow keys only move along it, and Enter opens.</summary>
-    private void OnListKey(object sender, KeyEventArgs e)
+    private async void OnListKey(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            await PickAllAsync();
+            return;
+        }
         if (!_shared || Keyboard.Modifiers != ModifierKeys.None || Keyboard.FocusedElement is not ListBoxItem row) return;
         switch (e.Key)
         {

@@ -194,7 +194,7 @@ public partial class MainWindow
 
     private async Task DeleteDraftAsync(string unid)
     {
-        if (await TryAsync(() => _sync.DeleteAsync(unid, Folder.Drafts, _closing.Token))) await RefreshAsync(Folder.Drafts);
+        if (await TryAsync(() => _sync.DeleteAsync([unid], Folder.Drafts, _closing.Token))) await RefreshAsync(Folder.Drafts);
     }
 
     private async Task RefreshAsync(Folder folder)

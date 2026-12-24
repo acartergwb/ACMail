@@ -30,6 +30,8 @@ internal sealed class FakeDomino : HttpMessageHandler
     public List<string> NewFolders = [];
     public bool RefusesFolders, RefusesDirectory;
     public int DirectoryReads;
+    /// <summary>How many messages each change was for.</summary>
+    public List<int> Changes = [];
     public bool SortsOtherLists = true, RefusesDrafts;
     public string Password = "right";
     public string Token = "token-1";
@@ -102,17 +104,20 @@ internal sealed class FakeDomino : HttpMessageHandler
             if (path.EndsWith("/sent")) return List(Inbox, request, SortsOtherLists);
             if (request.Method == HttpMethod.Patch)
             {
-                var unid = (string?)patch.Value!.AsArray().Single();
-                if (Drafts.Remove(unid!)) { Trash.Add(new(0) { Unid = unid! }); return new(HttpStatusCode.OK); }
-                var from = new[] { Inbox, Projects, Trash }.First(l => l.Any(m => m.Unid == unid));
-                var one = from.Single(m => m.Unid == unid);
-                if (Broken.Contains(one.Unid)) return new(HttpStatusCode.InternalServerError);
-                if (patch.Key is "unreadOn" or "unreadOff") one.Unread = patch.Key == "unreadOn";
-                else if (patch.Key is "quickFlagOn" or "quickFlagOff") one.Flagged = patch.Key == "quickFlagOn";
-                else
+                Changes.Add(patch.Value!.AsArray().Count);
+                foreach (var unid in patch.Value.AsArray().Select(v => (string?)v).ToList())
                 {
-                    from.Remove(one);
-                    (patch.Key == "softDeleteOn" ? Trash : patch.Key == "softDeleteOff" || path.EndsWith("/IN") ? Inbox : Projects).Add(one);
+                    if (Drafts.Remove(unid!)) { Trash.Add(new(0) { Unid = unid! }); continue; }
+                    var from = new[] { Inbox, Projects, Trash }.First(l => l.Any(m => m.Unid == unid));
+                    var one = from.Single(m => m.Unid == unid);
+                    if (Broken.Contains(one.Unid)) return new(HttpStatusCode.InternalServerError);
+                    if (patch.Key is "unreadOn" or "unreadOff") one.Unread = patch.Key == "unreadOn";
+                    else if (patch.Key is "quickFlagOn" or "quickFlagOff") one.Flagged = patch.Key == "quickFlagOn";
+                    else
+                    {
+                        from.Remove(one);
+                        (patch.Key == "softDeleteOn" ? Trash : patch.Key == "softDeleteOff" || path.EndsWith("/IN") ? Inbox : Projects).Add(one);
+                    }
                 }
                 return new(HttpStatusCode.OK);
             }

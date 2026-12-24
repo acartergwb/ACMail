@@ -157,17 +157,17 @@ public sealed class SyncTests : IDisposable
     {
         await _sync.SyncOnceAsync(Ct);
         var (unid, projects) = (Newest, SyncEngine.Folders(_store).Single());
-        await _sync.DeleteAsync(unid, Folder.Inbox, Ct);
+        await _sync.DeleteAsync([unid], Folder.Inbox, Ct);
         Assert.Equal((119, 119, 1), (_store.Count(Folder.Inbox), _domino.Inbox.Count, _domino.Trash.Count));
         Assert.DoesNotContain(_store.Search("120", 0, 10), m => m.Unid == unid);
-        await _sync.RestoreAsync(unid, Folder.Inbox, Ct);
+        await _sync.RestoreAsync([unid], Folder.Inbox, Ct);
         Assert.Equal((120, 120), (_store.Count(Folder.Inbox), _domino.Inbox.Count));
         Assert.NotNull(_store.Content(unid));
 
-        await _sync.MoveAsync(unid, Folder.Inbox, projects, Ct);
+        await _sync.MoveAsync([unid], Folder.Inbox, projects, Ct);
         Assert.Equal((119, 1), (_store.Count(Folder.Inbox), _store.Count(projects)));
         Assert.Equal(unid, Assert.Single(_domino.Projects).Unid);
-        await _sync.MoveAsync(unid, projects, Folder.Inbox, Ct);
+        await _sync.MoveAsync([unid], projects, Folder.Inbox, Ct);
         Assert.Equal((120, 0), (_store.Count(Folder.Inbox), _store.Count(projects)));
         Assert.Empty(_domino.Projects);
     }
@@ -178,9 +178,9 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         var unid = Newest;
         _domino.Broken.Add(unid);
-        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteAsync(unid, Folder.Inbox, Ct));
-        await Assert.ThrowsAsync<DominoException>(() => _sync.MoveAsync(unid, Folder.Inbox, SyncEngine.Folders(_store).Single(), Ct));
-        await Assert.ThrowsAsync<DominoException>(() => _sync.SetFlaggedAsync(unid, true, Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteAsync([unid], Folder.Inbox, Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.MoveAsync([unid], Folder.Inbox, SyncEngine.Folders(_store).Single(), Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.SetFlaggedAsync([unid], true, Ct));
         var first = _store.List(Folder.Inbox, 0, 1)[0];
         Assert.Equal((unid, false), (first.Unid, first.Flagged));
     }
@@ -190,7 +190,7 @@ public sealed class SyncTests : IDisposable
     {
         await _sync.SyncOnceAsync(Ct);
         var unid = Newest;
-        _domino.AfterList = async () => { _domino.AfterList = () => Task.CompletedTask; await _sync.DeleteAsync(unid, Folder.Inbox, Ct); };
+        _domino.AfterList = async () => { _domino.AfterList = () => Task.CompletedTask; await _sync.DeleteAsync([unid], Folder.Inbox, Ct); };
         await _sync.SyncOnceAsync(Ct);
         Assert.NotEqual(unid, _store.List(Folder.Inbox, 0, 1)[0].Unid);
         await _sync.SyncOnceAsync(Ct);
@@ -203,10 +203,10 @@ public sealed class SyncTests : IDisposable
         _domino.Inbox[3].Flagged = true;
         await _sync.SyncOnceAsync(Ct);
         Assert.Equal(_domino.Inbox[3].Unid, Assert.Single(_store.List(MailStore.Flagged, 0, 10)).Unid);
-        await _sync.SetFlaggedAsync(Newest, true, Ct);
+        await _sync.SetFlaggedAsync([Newest], true, Ct);
         Assert.Equal(2, _store.List(MailStore.Flagged, 0, 10).Count);
         Assert.Contains(_domino.Inbox, m => m.Unid == Newest && m.Flagged);
-        await _sync.SetFlaggedAsync(Newest, false, Ct);
+        await _sync.SetFlaggedAsync([Newest], false, Ct);
         Assert.Single(_store.List(MailStore.Flagged, 0, 10));
     }
 
@@ -224,11 +224,11 @@ public sealed class SyncTests : IDisposable
     {
         await _sync.SyncOnceAsync(Ct);
         var unid = Newest;
-        await _sync.DeleteAsync(unid, Folder.Inbox, Ct);
+        await _sync.DeleteAsync([unid], Folder.Inbox, Ct);
         await _sync.FetchListAsync(Folder.Trash, 0, 200, Ct);
         var row = Assert.Single(_store.List(Folder.Trash, 0, 10));
         Assert.Equal((unid, "Subject 120", "Dana Ruiz", _domino.Trash[0].Date), (row.Unid, row.Subject, row.Sender, row.Date));
-        await _sync.PutBackAsync(unid, Ct);
+        await _sync.PutBackAsync([unid], Ct);
         Assert.Empty(_store.List(Folder.Trash, 0, 10));
         Assert.Equal(unid, _store.List(Folder.Inbox, 0, 1)[0].Unid);
 
@@ -282,9 +282,9 @@ public sealed class SyncTests : IDisposable
     public async Task Flags_are_counted_and_files_are_marked()
     {
         await _sync.SyncOnceAsync(Ct);
-        await _sync.SetFlaggedAsync(5.ToString("X32"), true, Ct);
-        await _sync.SetFlaggedAsync(6.ToString("X32"), true, Ct);
-        await _sync.DeleteAsync(6.ToString("X32"), Folder.Inbox, Ct);
+        await _sync.SetFlaggedAsync([5.ToString("X32")], true, Ct);
+        await _sync.SetFlaggedAsync([6.ToString("X32")], true, Ct);
+        await _sync.DeleteAsync([6.ToString("X32")], Folder.Inbox, Ct);
         Assert.Equal(1, _store.FlaggedCount());
         _store.SaveContent(7.ToString("X32"), _store.Content(7.ToString("X32"))! with { Attachments = ["a.pdf"] });
         Assert.Equal([7.ToString("X32")], _store.List(Folder.Inbox, 0, 200).Where(m => m.HasFiles).Select(m => m.Unid));
@@ -399,10 +399,10 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         string[] Shown(MailFilter filter, string? keep = null) => _store.List(Folder.Inbox, 0, 200, filter, keep).Select(m => m.Unid).ToArray();
         string Id(int n) => _domino.Inbox[n].Unid;
-        await _sync.SetFlaggedAsync(Id(30), true, Ct);
+        await _sync.SetFlaggedAsync([Id(30)], true, Ct);
         Assert.Equal(3, Shown(new(Unread: true)).Length);
         Assert.Equal([Id(30)], Shown(new(Unread: true, Flagged: true)));
-        await _sync.SetUnreadAsync(Id(10), false, Ct);
+        await _sync.SetUnreadAsync([Id(10)], false, Ct);
         Assert.Contains(Id(10), Shown(new(Unread: true), Id(10)));
         Assert.DoesNotContain(Id(10), Shown(new(Unread: true)));
         Assert.Equal(Shown(MailFilter.None).Reverse(), Shown(new(Sort: MailSort.Oldest)));
@@ -421,5 +421,32 @@ public sealed class SyncTests : IDisposable
         Assert.Single(_store.List(Folder.Inbox, 0, 9, new(Files: true)));
         _store.SaveContent(entry.Unid, new("Dana", "", "", "", "", "x", []));
         Assert.Empty(_store.List(Folder.Inbox, 0, 9, new(Files: true)));
+    }
+
+    [Fact]
+    public async Task Many_messages_are_changed_a_hundred_at_a_time()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var all = _store.List(Folder.Inbox, 0, 500).Select(m => m.Unid).ToList();
+        await _sync.SetFlaggedAsync(all, true, Ct);
+        Assert.Equal([100, 20], _domino.Changes);
+        Assert.Equal(120, _store.FlaggedCount());
+        Assert.All(_domino.Inbox, m => Assert.True(m.Flagged));
+        await _sync.DeleteAsync(all[..30], Folder.Inbox, Ct);
+        Assert.Equal((90, 30), (_store.Count(Folder.Inbox), _domino.Trash.Count));
+        await _sync.RestoreAsync(all[..30], Folder.Inbox, Ct);
+        Assert.Equal((120, 0), (_store.Count(Folder.Inbox), _domino.Trash.Count));
+    }
+
+    [Fact]
+    public async Task When_a_big_change_fails_partway_only_the_rest_is_put_back()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var all = _store.List(Folder.Inbox, 0, 500).Select(m => m.Unid).ToList();
+        var asked = 0;
+        _domino.Before = r => r.Method == HttpMethod.Patch && ++asked == 2 ? new(System.Net.HttpStatusCode.InternalServerError) : null;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.SetFlaggedAsync(all, true, Ct));
+        Assert.Equal(100, _store.FlaggedCount());
+        Assert.Equal(100, _domino.Inbox.Count(m => m.Flagged));
     }
 }

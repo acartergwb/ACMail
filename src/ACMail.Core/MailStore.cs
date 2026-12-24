@@ -141,9 +141,16 @@ public sealed class MailStore
     /// <summary>Drops the copy of what is on Domino, to be filled again. Unsent work stays.</summary>
     public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
 
-    public void SetUnread(string unid, bool unread) => Write(c => Run(c, "UPDATE message SET unread = $unread WHERE unid = $unid", ("$unid", unid), ("$unread", unread ? 1 : 0)));
+    public void SetUnread(IReadOnlyList<string> unids, bool unread) => Each(unids, "UPDATE message SET unread = $on WHERE unid = $unid", ("$on", unread ? 1 : 0));
 
-    public void SetFlagged(string unid, bool flagged) => Write(c => Run(c, "UPDATE message SET flagged = $flagged WHERE unid = $unid", ("$unid", unid), ("$flagged", flagged ? 1 : 0)));
+    public void SetFlagged(IReadOnlyList<string> unids, bool flagged) => Each(unids, "UPDATE message SET flagged = $on WHERE unid = $unid", ("$on", flagged ? 1 : 0));
+
+    private void Each(IReadOnlyList<string> unids, string sql, params (string, object)[] values) => Write(c =>
+    {
+        using var command = Command(c, sql, [("$unid", ""), .. values]);
+        foreach (var unid in unids) { command.Parameters[0].Value = unid; command.ExecuteNonQuery(); }
+        return true;
+    });
 
     public IReadOnlyList<string> FoldersOf(string unid) => Read(c =>
     {
@@ -154,14 +161,13 @@ public sealed class MailStore
         return found;
     });
 
-    public void Move(string unid, Folder from, Folder to) => Write(c =>
-    {
-        Run(c, "INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid", ("$to", to.Id), ("$unid", unid));
-        return Run(c, "DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid)", ("$from", from.Id), ("$unid", unid));
-    });
+    public void Move(IReadOnlyList<string> unids, Folder from, Folder to) => Each(unids, """
+        INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid;
+        DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid);
+        """, ("$to", to.Id), ("$from", from.Id));
 
-    public void Delete(string unid, Folder from) => Move(unid, from, Folder.Trash);
-    public void Restore(string unid, Folder to) => Move(unid, Folder.Trash, to);
+    public void Delete(IReadOnlyList<string> unids, Folder from) => Move(unids, from, Folder.Trash);
+    public void Restore(IReadOnlyList<string> unids, Folder to) => Move(unids, Folder.Trash, to);
 
     /// <summary>Makes a local list match the whole of Domino's, dropping mail that is no longer in it. True when anything changed.</summary>
     public bool Replace(Folder folder, IReadOnlyCollection<MailEntry> all) => Write(c =>

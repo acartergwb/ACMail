@@ -35,7 +35,7 @@ public sealed class DominoClient : IDisposable
     /// <summary>The number of the paper clip among the pictures Notes shows in a list.</summary>
     private const string ClipPicture = "5";
     private const string TrashView = "($SoftDeletions)";
-    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5), ForMany = TimeSpan.FromMinutes(1);
 
     private readonly HttpClient _http;
     private readonly string _user;
@@ -142,16 +142,19 @@ public sealed class DominoClient : IDisposable
     public Task CreateFolderAsync(string name, CancellationToken ct = default) =>
         SendAsync(HttpMethod.Post, Pim + "label", "application/json", ct, () => JsonBody(new JsonObject { ["DisplayName"] = name }));
 
-    public Task SetUnreadAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "unreadOn" : "unreadOff", unid, ct);
-    public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "quickFlagOn" : "quickFlagOff", unid, ct);
-    /// <summary>Moves a message to Domino's trash, or back out of it.</summary>
-    public Task SetDeletedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "softDeleteOn" : "softDeleteOff", unid, ct);
-    public Task MoveAsync(string unid, string folderId, CancellationToken ct = default) => ChangeAsync($"messages/{Uri.EscapeDataString(folderId)}", "move", unid, ct);
+    /// <summary>How many messages one request may change.</summary>
+    public const int MostAtOnce = 100;
 
-    private async Task ChangeAsync(string path, string change, string unid, CancellationToken ct)
+    public Task SetUnreadAsync(IReadOnlyList<string> unids, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "unreadOn" : "unreadOff", unids, ct);
+    public Task SetFlaggedAsync(IReadOnlyList<string> unids, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "quickFlagOn" : "quickFlagOff", unids, ct);
+    /// <summary>Moves messages to Domino's trash, or back out of it.</summary>
+    public Task SetDeletedAsync(IReadOnlyList<string> unids, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "softDeleteOn" : "softDeleteOff", unids, ct);
+    public Task MoveAsync(IReadOnlyList<string> unids, string folderId, CancellationToken ct = default) => ChangeAsync($"messages/{Uri.EscapeDataString(folderId)}", "move", unids, ct);
+
+    private async Task ChangeAsync(string path, string change, IReadOnlyList<string> unids, CancellationToken ct)
     {
-        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
-        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, () => JsonBody(new JsonObject { [change] = new JsonArray(unid) }));
+        if (unids.Count is 0 or > MostAtOnce || !unids.All(IsUnid)) throw new ArgumentException("Not a list of message ids.", nameof(unids));
+        await SendAsync(HttpMethod.Patch, Pim + path, "application/json", ct, () => JsonBody(new JsonObject { [change] = new JsonArray(unids.Select(u => (JsonNode)u).ToArray()) }), unids.Count > 1 ? ForMany : null);
     }
 
     /// <summary>

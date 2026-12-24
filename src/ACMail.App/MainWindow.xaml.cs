@@ -252,7 +252,7 @@ public partial class MainWindow : Window
         SearchNote.Visibility = searching && rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SearchNote.Text = rows.Count == wanted ? $"The newest {wanted} matches" : rows.Count == 1 ? "1 message" : $"{rows.Count} messages";
         Fill(_rows, rows, r => r.Message.Unid);
-        Messages.SelectedItem = _rows.FirstOrDefault(r => r.Message.Unid == _open?.Unid);
+        if (IsPicking) KeepPicked(); else Messages.SelectedItem = _rows.FirstOrDefault(r => r.Message.Unid == _open?.Unid);
         _filling = false;
         if (_open != null && rows.FirstOrDefault(r => r.Message.Unid == _open.Unid) is { } now) { _open = now.Message; ShowActions(); }
         ShowListNote();
@@ -294,12 +294,12 @@ public partial class MainWindow : Window
 
     private static bool IsFetched(Folder folder) => folder != Folder.Inbox && folder != MailStore.Flagged;
 
-    private async Task FetchListAsync(int skip)
+    private async Task FetchListAsync(int skip, bool whole = false)
     {
         if (_fetchingList) return;
         var folder = _folder;
         // Part of a list can't be filtered or sorted.
-        var count = _filter == MailFilter.None ? PageSize : WholeList;
+        var count = _filter == MailFilter.None && !whole ? PageSize : WholeList;
         _fetchingList = true;
         ShowListNote();
         try { if (!await Task.Run(() => _sync.FetchListAsync(folder, skip, count, _closing.Token))) _wholeLists.Add(folder.Id); }
@@ -392,7 +392,10 @@ public partial class MainWindow : Window
 
     private async void OnSelect(object sender, SelectionChangedEventArgs e)
     {
-        if (_filling || Messages.SelectedItem is not MailRow { Message: var message } || (message.Unid == _open?.Unid && Reader.IsVisible)) return;
+        if (_filling) return;
+        if (WantsPicking || (IsPicking && Messages.SelectedItems.Count > 0 && Keyboard.Modifiers != ModifierKeys.None && _shared)) { await PickAsync(); return; }
+        EndPicking();
+        if (Messages.SelectedItem is not MailRow { Message: var message } || (message.Unid == _open?.Unid && Reader.IsVisible)) return;
         await CloseComposeAsync();
         if (Messages.SelectedItem is not MailRow { Message: var still } || still.Unid != message.Unid) return;
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
@@ -538,9 +541,9 @@ public partial class MainWindow : Window
     // ---- changes
 
     /// <summary>The list the open message is in. In search results and Flagged that isn't the folder on show.</summary>
-    private Folder? Home => _open == null ? null
-        : SearchBox.Text == "" && _folder != MailStore.Flagged ? _folder
-        : _store.FoldersOf(_open.Unid).Select(id => new[] { Folder.Inbox, Folder.Sent, Folder.Drafts }.FirstOrDefault(f => f.Id == id) ?? SyncEngine.Folders(_store).FirstOrDefault(f => f.Id == id)).FirstOrDefault(f => f != null);
+    private Folder? Home => _open == null ? null : Listed ?? HomeOf(_open.Unid);
+
+    private Folder? HomeOf(string unid) => _store.FoldersOf(unid).Select(id => new[] { Folder.Inbox, Folder.Sent, Folder.Drafts }.FirstOrDefault(f => f.Id == id) ?? SyncEngine.Folders(_store).FirstOrDefault(f => f.Id == id)).FirstOrDefault(f => f != null);
 
     private void ShowActions()
     {
@@ -563,7 +566,13 @@ public partial class MainWindow : Window
 
     private async void OnMessageKey(object sender, KeyEventArgs e)
     {
-        if (_open == null || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        if (IsPicking && PickedAction(e.Key) is { } many)
+        {
+            e.Handled = true;
+            await many();
+        }
+        if (_open == null) return;
         var home = Home;
         if (home == Folder.Trash) return;
         var sent = home == Folder.Sent;
@@ -588,26 +597,30 @@ public partial class MainWindow : Window
     private async void OnDelete(object sender, RoutedEventArgs e) => await DeleteAsync();
     private void OnMove(object sender, RoutedEventArgs e) => ShowPlaces();
 
-    private Task SetUnreadAsync(string unid, bool unread) => TryAsync(() => _sync.SetUnreadAsync(unid, unread, _closing.Token));
+    private Task SetUnreadAsync(string unid, bool unread) => TryAsync(() => _sync.SetUnreadAsync([unid], unread, _closing.Token));
 
     private async Task ToggleFlagAsync()
     {
-        if (_open is { } message) await TryAsync(() => _sync.SetFlaggedAsync(message.Unid, !message.Flagged, _closing.Token));
+        if (_open is { } message) await TryAsync(() => _sync.SetFlaggedAsync([message.Unid], !message.Flagged, _closing.Token));
     }
 
     /// <summary>A menu is a window of its own, so it can lie over the message, and the arrow keys work in it.</summary>
     private void ShowPlaces()
     {
-        if (_open is not { } message || Home is not { } home) return;
+        if (_open is { } message && Home is { } home) ShowPlaces(MoveButton, home, to => MoveAsync(message, home, to));
+    }
+
+    private void ShowPlaces(Button from, Folder? home, Func<Folder, Task> move)
+    {
         var items = SyncEngine.Folders(_store).Prepend(Folder.Inbox).Where(f => f != home)
-            .Select(f => (object)Item(f.Name, f == Folder.Inbox ? "Inbox" : "Folder", async () => await MoveAsync(message, home, f))).ToList();
+            .Select(f => (object)Item(f.Name, f == Folder.Inbox ? "Inbox" : "Folder", async () => await move(f))).ToList();
         items.Add(new Separator());
-        items.Add(Item("New folder", "Plus", async () => { if (NewFolder() is { } made) await MoveAsync(message, home, made); }));
-        ShowMenu(MoveButton, (menu, button) => new(button.Width - menu.Width, button.Height), items);
+        items.Add(Item("New folder", "Plus", async () => { if (NewFolder() is { } made) await move(made); }));
+        ShowMenu(from, (menu, button) => new(button.Width - menu.Width, button.Height), items);
     }
 
     private Task MoveAsync(StoredMessage message, Folder from, Folder to) =>
-        LeaveListAsync(message, () => _sync.MoveAsync(message.Unid, from, to, _closing.Token), $"Moved to {to.Name}", () => _sync.MoveAsync(message.Unid, to, from, _closing.Token));
+        LeaveListAsync(message, () => _sync.MoveAsync([message.Unid], from, to, _closing.Token), $"Moved to {to.Name}", () => _sync.MoveAsync([message.Unid], to, from, _closing.Token));
 
     private static MenuItem Item(string text, string? icon, Action chosen)
     {
@@ -692,7 +705,7 @@ public partial class MainWindow : Window
     private async Task DeleteAsync()
     {
         if (_open is not { } message || Home is not { } home) return;
-        await LeaveListAsync(message, () => _sync.DeleteAsync(message.Unid, home, _closing.Token), "Moved to Trash", () => _sync.RestoreAsync(message.Unid, home, _closing.Token));
+        await LeaveListAsync(message, () => _sync.DeleteAsync([message.Unid], home, _closing.Token), "Moved to Trash", () => _sync.RestoreAsync([message.Unid], home, _closing.Token));
     }
 
     /// <summary>Takes a message off the list, opens the one after it, and offers to undo.</summary>
@@ -754,7 +767,7 @@ public partial class MainWindow : Window
     {
         if (_open is not { } message) return;
         CloseMessage();
-        if (await TryAsync(() => _sync.PutBackAsync(message.Unid, _closing.Token))) ShowToast("Put back", null);
+        if (await TryAsync(() => _sync.PutBackAsync([message.Unid], _closing.Token))) ShowToast("Put back", null);
     }
 
     private async void OnUndo(object sender, ExecutedRoutedEventArgs e)

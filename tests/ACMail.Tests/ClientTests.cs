@@ -79,9 +79,9 @@ public class ClientTests
     {
         var mail = new FakeDomino.Mail(1) { Unread = true };
         _domino.Inbox.Add(mail);
-        await Client().SetUnreadAsync(mail.Unid, false, Ct);
+        await Client().SetUnreadAsync([mail.Unid], false, Ct);
         Assert.False(mail.Unread);
-        await Client().SetUnreadAsync(mail.Unid, true, Ct);
+        await Client().SetUnreadAsync([mail.Unid], true, Ct);
         Assert.True(mail.Unread);
     }
 

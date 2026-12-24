@@ -57,6 +57,7 @@
     <CommandBinding Command="ApplicationCommands.New" Executed="OnNew"/>
     <!-- Also Alt+Left, and the back button on a mouse. -->
     <CommandBinding Command="NavigationCommands.BrowseBack" Executed="OnBack" CanExecute="CanGoBack"/>
+    <CommandBinding Command="ApplicationCommands.SelectAll" Executed="OnPickAll" CanExecute="CanPickAll"/>
     <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
   </Window.CommandBindings>
   <!--
@@ -73,7 +74,7 @@
       <Button x:Name="NewButton" DockPanel.Dock="Top" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="36" Margin="0,0,0,14" ToolTip="Ctrl+N" AutomationProperties.Name="New message">
         <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="New message"/></StackPanel>
       </Button>
-      <ListBox x:Name="Folders" DockPanel.Dock="Top" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" KeyDown="OnFolderKey" AutomationProperties.Name="Folders"
+      <ListBox x:Name="Folders" DockPanel.Dock="Top" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" AutomationProperties.Name="Folders"
                HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
       <DockPanel DockPanel.Dock="Top" Margin="10,14,2,4">
         <Button x:Name="NewFolderButton" DockPanel.Dock="Right" Click="OnNewFolder" ToolTip="New folder" AutomationProperties.Name="New folder" Style="{StaticResource IconOnly}" Width="30" Height="30"><local:Icon Data="{StaticResource IconPlus}" Width="16" Height="16"/></Button>
@@ -87,7 +88,7 @@
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <Grid>
-        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
+        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
       </Grid>
@@ -126,7 +127,7 @@
             <Button x:Name="FilterButton" DockPanel.Dock="Right" Click="OnFilter" ToolTip="Filter and sort" AutomationProperties.Name="Filter and sort" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0"><local:Icon x:Name="FilterIcon" Data="{StaticResource IconFilter}" Width="16" Height="16" Foreground="{DynamicResource Second}"/></Button>
             <Button x:Name="ClearSearch" DockPanel.Dock="Right" Click="OnClearSearch" ToolTip="Clear search" AutomationProperties.Name="Clear search" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0" Visibility="Collapsed"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14" Foreground="{DynamicResource Second}"/></Button>
             <Grid>
-              <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
+              <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" PreviewKeyDown="OnPickAllKey" AutomationProperties.Name="Search mail"/>
               <DockPanel x:Name="SearchHint" Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
                 <TextBlock Text="Search mail" Style="{StaticResource Quiet}" FontSize="14"/>
               </DockPanel>

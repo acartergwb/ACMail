@@ -39,6 +39,7 @@ public partial class MainWindow
 
     public async void NewMessage()
     {
+        CloseMenu();
         await CloseComposeAsync();
         StartCompose(OutgoingMail.New(_data.Signature), false);
     }
@@ -132,6 +133,7 @@ public partial class MainWindow
         Start.Visibility = Visibility.Hidden;
         ComposeSlot.Content = view;
         ComposeSlot.Visibility = Visibility.Visible;
+        Arrange();
     }
 
     // ---- keeping
@@ -151,6 +153,7 @@ public partial class MainWindow
         ReplySlot.Content = ComposeSlot.Content = null;
         ComposeSlot.Visibility = Visibility.Collapsed;
         (Reader.Visibility, Start.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        Arrange();
     }
 
     /// <summary>Leaves the message being written. If anything was written, it goes to Drafts on Domino.</summary>

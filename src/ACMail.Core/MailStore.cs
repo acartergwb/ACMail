@@ -17,7 +17,7 @@ public sealed class MailStore
     private const int MaxFailures = 3;
 
     /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
-    private const int Version = 4;
+    private const int Version = 5;
 
     /// <summary>Not a list on Domino: every message known to be flagged.</summary>
     public static readonly Folder Flagged = new("flagged", "Flagged");

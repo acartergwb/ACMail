@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -112,27 +113,64 @@ public static partial class MessageParser
 
     private static (string Html, string Text, IReadOnlyList<string> Attachments) Body(MimeMessage mime)
     {
-        var html = WithPictures(mime.HtmlBody ?? "", mime);
+        var html = mime.HtmlBody ?? "";
         var text = mime.TextBody?.Trim() ?? "";
-        return (html, text != "" ? text : ToText(html),
-            mime.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType.Name ?? "").Where(n => n != "").ToList());
+        if (text == "") text = ToText(html);
+        var room = MaxPictures;
+        var files = new List<string>();
+        var loose = new StringBuilder();
+        foreach (var part in mime.BodyParts)
+        {
+            var name = part.ContentDisposition?.FileName ?? part.ContentType.Name ?? "";
+            if (part is TextPart && !part.IsAttachment && name == "") continue; // The message itself.
+            if (part is MimePart { ContentId: { Length: > 0 } id } inside && Address(html, id) is { } address)
+            {
+                // Has a place in the text, such as a logo in a signature.
+                if (Picture(inside, ref room) is { } picture) html = html.Replace(address, picture, StringComparison.OrdinalIgnoreCase);
+                else if (name != "") files.Add(name);
+                continue;
+            }
+            // Some mail apps mark files "inline" without saying where they go, so every named part is listed.
+            if (name != "") files.Add(name);
+            if (part is MimePart { IsAttachment: false } shown && Picture(shown, ref room) is { } below) loose.Append($"<p><img src=\"{below}\"></p>");
+        }
+        if (loose.Length > 0) html = (html != "" ? html : $"<div style=\"white-space:pre-wrap\">{WebUtility.HtmlEncode(text)}</div>") + loose;
+        return (html, text, files.Distinct().ToList());
+
+        static string? Address(string html, string id) =>
+            new[] { "cid:" + id, "cid:" + Uri.EscapeDataString(id) }.FirstOrDefault(a => html.Contains(a, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Puts pictures that travel inside the message, such as a logo, into its HTML.</summary>
-    private static string WithPictures(string html, MimeMessage mime)
+    /// <summary>A picture as an address that holds the picture itself. Null for anything a page can't show, or once a message has too many.</summary>
+    private static string? Picture(MimePart part, ref int room)
     {
-        var room = MaxPictures;
-        foreach (var part in mime.BodyParts.OfType<MimePart>())
-        {
-            if (string.IsNullOrEmpty(part.ContentId) || part.Content == null || !html.Contains("cid:" + part.ContentId, StringComparison.OrdinalIgnoreCase)) continue;
-            var type = part.ContentType.MimeType.ToLowerInvariant();
-            if (type is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/bmp")) continue;
-            using var picture = new MemoryStream();
-            part.Content.DecodeTo(picture);
-            if ((room -= (int)picture.Length) < 0) break;
-            html = html.Replace("cid:" + part.ContentId, $"data:{type};base64,{Convert.ToBase64String(picture.GetBuffer(), 0, (int)picture.Length)}", StringComparison.OrdinalIgnoreCase);
-        }
-        return html;
+        var type = part.ContentType.MimeType.ToLowerInvariant();
+        // Sent without a proper type by some mail apps.
+        if (type is "application/octet-stream" && part.FileName is { } name) type = MimeTypes.GetMimeType(name);
+        type = type switch { "image/jpg" or "image/pjpeg" => "image/jpeg", "image/x-png" => "image/png", "image/x-ms-bmp" => "image/bmp", _ => type };
+        if (part.Content == null || type is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/bmp")) return null;
+        using var picture = new MemoryStream();
+        part.Content.DecodeTo(picture);
+        if (picture.Length > room) return null;
+        room -= (int)picture.Length;
+        return $"data:{type};base64,{Convert.ToBase64String(picture.GetBuffer(), 0, (int)picture.Length)}";
+    }
+
+    /// <summary>Notes mail points at pictures on Domino's own website, which can't be reached from here. The same message as MIME holds them.</summary>
+    public static bool LacksPictures(MessageContent content) => DominoPicture().IsMatch(content.Html);
+
+    /// <summary>
+    /// Fills in the pictures of Notes mail from the same message as MIME. Both list the pictures in the
+    /// same order. If they don't agree, the MIME version of the text is used as it is.
+    /// </summary>
+    public static MessageContent WithPictures(MessageContent content, byte[] raw)
+    {
+        if (FromMime(raw) is not { Html: not "" } mime) return content;
+        var pictures = AnyPicture().Matches(mime.Html).Select(m => m.Groups[2].Value).ToList();
+        var places = AnyPicture().Matches(content.Html);
+        if (pictures.Count != places.Count) return content with { Html = DominoPicture().IsMatch(mime.Html) ? content.Html : mime.Html };
+        var next = 0;
+        return content with { Html = AnyPicture().Replace(content.Html, m => m.Groups[1].Value + pictures[next++]) };
     }
 
     private static string? Boundary(string body)
@@ -144,10 +182,13 @@ public static partial class MessageParser
     private static string First(JsonObject document, params string[] fields) =>
         fields.Select(f => DominoClient.Text(document[f])).FirstOrDefault(v => v != "") ?? "";
 
+    // The internal name comes first in a file's address, and is the one Domino answers to.
     // The first "--boundary" line that is followed by a part header.
     [GeneratedRegex(@"^--([^\r\n""]+?)[ \t]*\r?\n(?=[A-Za-z0-9-]+:)", RegexOptions.Multiline, 1000)] private static partial Regex MimePart();
     [GeneratedRegex(@"<[a-z!/]", RegexOptions.IgnoreCase, 1000)] private static partial Regex Tag();
-    [GeneratedRegex(@"/\$FILE/([^""'?#<>]+)", RegexOptions.IgnoreCase, 1000)] private static partial Regex NotesFile();
+    [GeneratedRegex(@"/\$FILE/([^""'?#<>/]+)", RegexOptions.IgnoreCase, 1000)] private static partial Regex NotesFile();
+    [GeneratedRegex(@"(<img\b[^>]*?\bsrc\s*=\s*[""']?)([^""'\s>]+)", RegexOptions.IgnoreCase, 1000)] private static partial Regex AnyPicture();
+    [GeneratedRegex(@"<img\b[^>]*?\bsrc\s*=\s*[""']?/[^""'\s>]+[?&]OpenElement", RegexOptions.IgnoreCase, 1000)] private static partial Regex DominoPicture();
     [GeneratedRegex(@"\s+", RegexOptions.None, 1000)] private static partial Regex Spaces();
     [GeneratedRegex(@"\n{3,}", RegexOptions.None, 1000)] private static partial Regex BlankLines();
 }

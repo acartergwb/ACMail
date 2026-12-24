@@ -140,7 +140,7 @@ public sealed class DominoClient : IDisposable
         var draft = new JsonObject
         {
             ["from"] = from, ["to"] = List(mail.To), ["subject"] = mail.Subject,
-            ["body"] = new JsonObject { ["content-type"] = "text/html; charset=utf-8", ["encoding"] = "Base64", ["message"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(mail.Html())) }
+            ["body"] = new JsonObject { ["content-type"] = "text/html; charset=utf-8", ["encoding"] = "Base64", ["message"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(MessagePage.WithoutPictures(mail.Html()))) }
         };
         if (mail.Cc.Count > 0) draft["copyto"] = List(mail.Cc);
         if (mail.Bcc.Count > 0) draft["bccto"] = List(mail.Bcc);
@@ -166,6 +166,13 @@ public sealed class DominoClient : IDisposable
         // Mail from outside keeps its headers in the original MIME, not in the document.
         var mime = await SendAsync(HttpMethod.Get, $"{Pim}message/{unid}/mime", "text/plain", ct);
         return MessageParser.FromMime(mime) is { } content ? content with { Flagged = MessageParser.IsFlagged(document) } : MessageParser.FromDocument(document);
+    }
+
+    /// <summary>The same message with its pictures filled in.</summary>
+    public async Task<MessageContent> PicturesAsync(string unid, MessageContent content, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        return MessageParser.WithPictures(content, await SendAsync(HttpMethod.Get, $"{Pim}message/{unid}/mime", "text/plain", ct));
     }
 
     private async Task<JsonNode?> JsonAsync(string path, CancellationToken ct) =>

@@ -343,6 +343,19 @@ public partial class MainWindow : Window
         ReadTo.Text = (content.To == "" ? "" : "To " + content.To) + (content.Cc == "" ? "" : ", cc " + content.Cc);
         Files.ItemsSource = content.Attachments;
         ShowPage();
+        if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, content);
+    }
+
+    /// <summary>Only for messages someone opens, and once each. The text is already on show, so a failure costs only the pictures.</summary>
+    private async Task FetchPicturesAsync(string unid, MessageContent content)
+    {
+        try { content = await Task.Run(() => _domino.PicturesAsync(unid, content, _closing.Token)); }
+        catch (OperationCanceledException) { return; }
+        catch (DominoException e) { _data.Log($"pictures not fetched: {e.Problem}"); return; }
+        await Task.Run(() => _store.SaveContent(unid, content));
+        if (unid != _open?.Unid) return;
+        _shown = content;
+        ShowPage();
     }
 
     private void ShowPage()

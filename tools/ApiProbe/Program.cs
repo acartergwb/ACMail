@@ -1,7 +1,7 @@
 // Checks which Domino REST API mail calls a server supports, and how fast they are.
 // The password is typed here, kept in memory and never written or shown. The results file
 // holds statuses, timings, counts and field names, not mail content.
-// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing | --folders-pictures-people]
+// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing | --folders-pictures-people | --people]
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -33,7 +33,7 @@ var password = ReadHidden();
 Console.WriteLine();
 
 var login = await Call("sign in", HttpMethod.Post, "api/v1/auth", new JsonObject { ["username"] = user, ["password"] = password });
-var later = args.Contains("--folders-pictures-people");
+var later = args.Contains("--folders-pictures-people") || args.Contains("--people");
 if (!args.Contains("--writing") && !later) password = "";
 if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 {
@@ -45,7 +45,7 @@ http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer
 const string Pim = "api/pim-v1/";
 if (args.Contains("--writing") || later)
 {
-    try { if (!later) await Writing(); else { await People(); await Pictures(); await NewFolder(); } }
+    try { if (!later) await Writing(); else if (args.Contains("--people")) await People(); else { await People(); await Pictures(); await NewFolder(); } }
     catch (DominoException e) { Note("stopped", e.Message); }
     Save();
     Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
@@ -121,15 +121,27 @@ async Task People()
     if (signIn.Json?["bearer"]?.ToString() is not { } directory) return;
     var mail = http.DefaultRequestHeaders.Authorization;
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", directory);
+    const string Query = "api/v1/query?dataSource=directory&action=execute&count=";
     var views = await Call("directory views", HttpMethod.Get, "api/v1/lists?dataSource=directory", null);
-    foreach (var name in Rows(views).OfType<JsonObject>().Select(v => (v["alias"] as JsonArray)?.FirstOrDefault()?.ToString() ?? v["name"]?.ToString()).Take(40)) Note("view", name ?? "");
-    foreach (var name in new[] { "People", "($VIMPeople)", "($Users)", "($PeopleGroupsFlat)", "($VIMPeopleByLastName)" })
+    foreach (var view in Rows(views).OfType<JsonObject>().Take(10))
     {
-        var view = await Call("directory view " + name, HttpMethod.Get, $"api/v1/lists/{Uri.EscapeDataString(name)}?dataSource=directory&count=5&documents=false", null);
-        Kinds(view);
+        var title = view["title"]?.ToString() ?? "";
+        Note("view", title);
+        Kinds(await Call("directory view", HttpMethod.Get, $"api/v1/lists/{Uri.EscapeDataString(title)}?dataSource=directory&count=5&documents=false", null));
+        var whole = await Call("directory view, everyone", HttpMethod.Get, $"api/v1/lists/{Uri.EscapeDataString(title)}?dataSource=directory&count=5000&documents=false", null);
+        Note("people in it", Rows(whole).Count);
     }
-    foreach (var query in new[] { "Form = 'Person' and LastName >= 'S' and LastName < 'T'", "Form = 'Person' and InternetAddress >= 's' and InternetAddress < 't'" })
-        Kinds(await Call("directory search", HttpMethod.Post, "api/v1/query?dataSource=directory&action=execute&count=5", new JsonObject { ["query"] = query, ["mode"] = "default", ["count"] = 5 }));
+    // Five records first. The rest are only counted when the records are small and hold nothing secret.
+    var few = await Call("five people", HttpMethod.Post, Query + "5", new JsonObject { ["query"] = "Form = 'Person'", ["mode"] = "default" });
+    Kinds(few);
+    var names = Rows(few).OfType<JsonObject>().SelectMany(o => o).Select(p => p.Key).ToList();
+    var secret = names.Any(n => Regex.IsMatch(n, "password|certificate|private|publickey", RegexOptions.IgnoreCase));
+    Note("holds secrets", secret);
+    foreach (var query in new[] { "Form = 'Person' and LastName >= 'S' and LastName < 'T'", "Form = 'Person' and LastName >= 'Sm' and LastName < 'Sn'", "Form = 'Person' and InternetAddress >= 's' and InternetAddress < 't'", "LastName >= 'S' and LastName < 'T'" })
+        Note(query, Rows(await Call("directory search", HttpMethod.Post, Query + "20", new JsonObject { ["query"] = query, ["mode"] = "default" })).Count);
+    Note("exact match", Rows(await Call("directory exact", HttpMethod.Post, Query + "20", new JsonObject { ["query"] = "Form = 'Person' and FirstName = ?v", ["variables"] = new JsonObject { ["v"] = "John" }, ["mode"] = "default" })).Count);
+    if (few.Ok && !secret && Rows(few).Count > 0 && few.Text.Length / Rows(few).Count < 4000)
+        Note("everyone", Rows(await Call("everyone", HttpMethod.Post, Query + "5000", new JsonObject { ["query"] = "Form = 'Person'", ["mode"] = "default" })).Count);
     http.DefaultRequestHeaders.Authorization = mail;
 
     void Kinds(Reply reply)

@@ -198,6 +198,25 @@ To try an install or update without touching the real app, build with another `A
   automatically.
 - Installers are unsigned, so SmartScreen may warn on first install.
 
+## Window sizes
+
+`MainWindow.Layout.cs` fits the window to its width. Mockups are in `docs/mockups/sizes.png`.
+
+| Width | Folders | List and message |
+|---|---|---|
+| 1080 and up | On show | Side by side |
+| 820 to 1080 | In a menu | Side by side |
+| 620 to 820 | On show | One place |
+| 420 to 620 | In a menu | One place |
+
+- The folder menu is a window of its own that borrows the sidebar, because the browser that
+  shows messages draws over anything in the main window. For the same reason, notes such as
+  "Moved to Trash" get a row of their own under a message that has the place of the list.
+- In one place, the list is hidden but keeps its size, so going back finds it where it was.
+- The Back button counts unread mail that came in while the list was covered.
+- The borders of the sidebar and the list can be dragged, or moved with the arrow keys. The
+  widths are kept with the other settings.
+
 ## Running by the clock
 
 - One copy runs for each data folder. Starting ACMail again brings that one forward.

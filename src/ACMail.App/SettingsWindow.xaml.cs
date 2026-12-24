@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -25,6 +26,7 @@ public partial class SettingsWindow : Window
 
     private readonly DataFolder _data;
     private readonly Account _account;
+    private readonly bool _narrow;
 
     private static App App => (App)Application.Current;
 
@@ -33,7 +35,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         (_data, _account) = (data, account);
         this.Cover(owner);
-        Card.MaxHeight = Height - 32;
+        _narrow = Width < Card.Width + 32;
+        if (_narrow) FillWindow(); else Card.MaxHeight = Height - 32;
         SignatureText.Text = data.Signature;
         SignatureText.LostKeyboardFocus += (_, _) => SaveSignature();
         Closing += (_, _) => SaveSignature();
@@ -50,6 +53,19 @@ public partial class SettingsWindow : Window
     public required Func<string, Task<string?>> UpdatePassword { get; init; }
     public required Action FreshCopy { get; init; }
     public bool SignOutWanted { get; private set; }
+
+    /// <summary>Takes the whole window, with the pages along the top.</summary>
+    private void FillWindow()
+    {
+        (Card.Width, Card.Height, Card.CornerRadius, Card.BorderThickness) = (Width, Height, default, new Thickness(0, 1, 0, 0));
+        DockPanel.SetDock(Nav, Dock.Top);
+        (Nav.Width, Nav.CornerRadius, Nav.BorderThickness, Nav.Padding) = (double.NaN, default, new Thickness(0, 0, 0, 1), new Thickness(10, 14, 10, 10));
+        CloseTop.Visibility = Visibility.Visible;
+        (Pages.ItemsPanel, Pages.ItemTemplate) = ((ItemsPanelTemplate)FindResource("PagesInARow"), (DataTemplate)FindResource("PageIcon"));
+        HeadingLine.Margin = new Thickness(20, 14, 20, 0);
+        CloseButton.Visibility = Visibility.Collapsed;
+        PageBody.Margin = new Thickness(20, 0, 20, 20);
+    }
 
     private void SaveSignature() { if (SignatureText.Text.Trim() != _data.Signature) _data.Signature = SignatureText.Text; }
 
@@ -106,7 +122,7 @@ public partial class SettingsWindow : Window
 
     private void Choice<T>(string label, string help, T now, Func<Preferences, T, Preferences> set, params (string Name, T Value)[] choices)
     {
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        Panel line = _narrow ? new UniformGrid { Rows = 1 } : new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (name, value) in choices)
         {
             var one = new RadioButton { Content = name, GroupName = label, IsChecked = Equals(value, now), Style = (Style)FindResource("Segment"), Margin = new Thickness(line.Children.Count == 0 ? 0 : 2, 0, 0, 0) };
@@ -116,7 +132,7 @@ public partial class SettingsWindow : Window
         var box = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(3), Child = line };
         box.SetResourceReference(Border.BackgroundProperty, "Back");
         box.SetResourceReference(Border.BorderBrushProperty, "Line");
-        Row(label, help, box);
+        Row(label, help, box, below: _narrow);
     }
 
     private void Switch(string label, string help, bool now, Func<Preferences, bool, Preferences> set) => AddSwitch(label, help, now, on => App.Change(set(App.Preferences, on)));
@@ -131,11 +147,11 @@ public partial class SettingsWindow : Window
         Row(label, help, one);
     }
 
-    private void Row(string label, string help, FrameworkElement control)
+    private void Row(string label, string help, FrameworkElement control, bool below = false)
     {
-        control.Margin = new Thickness(24, 0, 0, 0);
+        control.Margin = below ? new Thickness(0, 8, 0, 0) : new Thickness(24, 0, 0, 0);
         control.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(control, Dock.Right);
+        DockPanel.SetDock(control, below ? Dock.Bottom : Dock.Right);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } } };
         if (help != "") words.Children.Add(new TextBlock { Text = help, Style = (Style)FindResource("Help") });
         Options.Children.Add(new Border { Style = (Style)FindResource("Section"), MinHeight = 69, Padding = new Thickness(0, 12, 0, 12), Child = new DockPanel { Children = { control, words } } });

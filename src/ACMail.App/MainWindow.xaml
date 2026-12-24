@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ACMail.App"
         xmlns:web="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="ACMail" Icon="ACMail.ico" Width="1360" Height="860" MinWidth="1080" MinHeight="480" WindowStartupLocation="CenterScreen"
+        Title="ACMail" Icon="ACMail.ico" Width="1360" Height="860" MinWidth="436" MinHeight="480" WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Back}" Foreground="{DynamicResource Text}" FontSize="14">
   <Window.Resources>
     <local:MailTime x:Key="MailTime"/>
@@ -49,25 +49,31 @@
     <KeyBinding Key="K" Modifiers="Control" Command="ApplicationCommands.Find"/>
     <KeyBinding Key="F5" Command="NavigationCommands.Refresh"/>
     <KeyBinding Key="N" Modifiers="Control" Command="ApplicationCommands.New"/>
+    <KeyBinding Key="Escape" Command="NavigationCommands.BrowseBack"/>
   </Window.InputBindings>
   <Window.CommandBindings>
     <CommandBinding Command="ApplicationCommands.Find" Executed="OnFind"/>
     <CommandBinding Command="NavigationCommands.Refresh" Executed="OnRefresh"/>
     <CommandBinding Command="ApplicationCommands.New" Executed="OnNew"/>
+    <!-- Also Alt+Left, and the back button on a mouse. -->
+    <CommandBinding Command="NavigationCommands.BrowseBack" Executed="OnBack" CanExecute="CanGoBack"/>
     <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
   </Window.CommandBindings>
-  <!-- The sidebar and the message sit on the window's own color. The mail list and the bar over the message are one raised shape. -->
-  <Grid>
-    <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="384"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Border Grid.Column="1" Grid.ColumnSpan="2" Grid.RowSpan="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1,1,0,0" CornerRadius="10,0,0,0"/>
-    <Border Grid.Row="1" Grid.Column="2" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1,1,0,0" CornerRadius="10,0,0,0"/>
+  <!--
+    The sidebar and the message sit on the window's own color. The mail list and the bar over the message are one raised shape.
+    MainWindow.Layout.cs fits all of it to the width of the window.
+  -->
+  <Grid x:Name="Whole" SizeChanged="OnSize">
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="SideColumn" Width="212"/><ColumnDefinition x:Name="ListColumn" Width="384"/><ColumnDefinition x:Name="PaneColumn"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Grid.Column="1" Grid.ColumnSpan="2" Grid.RowSpan="3" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1,1,0,0" CornerRadius="10,0,0,0"/>
 
-    <DockPanel Grid.RowSpan="2" Margin="10,8,10,10">
-      <Button x:Name="NewButton" DockPanel.Dock="Top" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="42" Margin="0,0,0,14" ToolTip="Ctrl+N" AutomationProperties.Name="New message">
-        <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconPlus}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="New message"/></StackPanel>
+    <Decorator x:Name="SideSlot" Grid.RowSpan="3">
+    <DockPanel x:Name="SideBar" Margin="10,12,10,10">
+      <Button x:Name="NewButton" DockPanel.Dock="Top" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="36" Margin="0,0,0,14" ToolTip="Ctrl+N" AutomationProperties.Name="New message">
+        <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="New message"/></StackPanel>
       </Button>
-      <ListBox x:Name="Folders" DockPanel.Dock="Top" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" AutomationProperties.Name="Folders"
+      <ListBox x:Name="Folders" DockPanel.Dock="Top" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" KeyDown="OnFolderKey" AutomationProperties.Name="Folders"
                HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
       <DockPanel DockPanel.Dock="Top" Margin="10,14,2,4">
         <Button x:Name="NewFolderButton" DockPanel.Dock="Right" Click="OnNewFolder" ToolTip="New folder" AutomationProperties.Name="New folder" Style="{StaticResource IconOnly}" Width="30" Height="30"><local:Icon Data="{StaticResource IconPlus}" Width="16" Height="16"/></Button>
@@ -82,149 +88,191 @@
       </DockPanel>
       <Button x:Name="UpdateButton" DockPanel.Dock="Bottom" Content="Restart to update" Click="OnUpdate" Style="{StaticResource Outlined}" BorderBrush="{DynamicResource Accent}" Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
       <Grid>
-        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" AutomationProperties.Name="Your folders"
+        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
       </Grid>
     </DockPanel>
+    </Decorator>
 
-    <Grid Grid.Column="1" Margin="13,0,12,0" VerticalAlignment="Center">
-      <Border Height="36" CornerRadius="8" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
-        <DockPanel>
-          <local:Icon Data="{StaticResource IconSearch}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="11,0,0,0"/>
-          <Button x:Name="ClearSearch" DockPanel.Dock="Right" Click="OnClearSearch" ToolTip="Clear search" AutomationProperties.Name="Clear search" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0" Visibility="Collapsed"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14" Foreground="{DynamicResource Second}"/></Button>
+    <Border x:Name="Trouble" Grid.Column="1" Grid.ColumnSpan="2" Background="{DynamicResource WarnBack}" CornerRadius="8" Padding="12,6,6,6" Margin="12,12,12,0" Visibility="Collapsed">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Try now" Click="OnRefresh" Style="{StaticResource Outlined}" Height="28" Margin="8,0,0,0" Foreground="{DynamicResource Warn}" BorderBrush="{DynamicResource Warn}"/>
+        <TextBlock x:Name="TroubleText" Foreground="{DynamicResource Warn}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+    </Border>
+
+    <Grid x:Name="ListPart" Grid.Row="1" Grid.Column="1">
+      <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
+      <DockPanel x:Name="SearchLine" Margin="13,0,12,0" VerticalAlignment="Center">
+        <Button x:Name="MenuButton" Click="OnMenu" ToolTip="Folders" AutomationProperties.Name="Folders" Style="{StaticResource IconOnly}" Width="32" Height="36" Margin="0,0,6,0" Visibility="Collapsed">
           <Grid>
-            <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
-            <DockPanel x:Name="SearchHint" Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
-              <TextBlock DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Quiet}" FontSize="12" VerticalAlignment="Center"/>
-              <TextBlock Text="Search mail" Style="{StaticResource Quiet}" FontSize="14"/>
-            </DockPanel>
+            <local:Icon Data="{StaticResource IconMenu}" Width="20" Height="20"/>
+            <Ellipse x:Name="MenuDot" Width="8" Height="8" Fill="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0" Visibility="{Binding Visibility, ElementName=UpdateButton}"/>
           </Grid>
-        </DockPanel>
-      </Border>
-    </Grid>
-    <DockPanel Grid.Row="1" Grid.Column="1" Margin="1,0,0,0">
-      <TextBlock x:Name="SearchNote" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="16,0,16,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-      <Grid>
-      <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
-               HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
-               VirtualizingPanel.VirtualizationMode="Recycling">
-        <ListBox.ItemContainerStyle>
-          <Style TargetType="ListBoxItem">
-            <Setter Property="AutomationProperties.Name" Value="{Binding Message.Subject}"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Template">
-              <Setter.Value>
-                <ControlTemplate TargetType="ListBoxItem">
-                  <StackPanel>
-                    <TextBlock x:Name="Heading" Text="{Binding Heading}" Style="{StaticResource Quiet}" FontWeight="SemiBold" Margin="25,10,0,4"/>
-                    <Border x:Name="Back" CornerRadius="8" Padding="0,7,9,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
-                  </StackPanel>
-                  <ControlTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/></DataTrigger>
-                    <DataTrigger Binding="{Binding Heading}" Value="New"><Setter TargetName="Heading" Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger>
-                    <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
-                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
-                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </Setter.Value>
-            </Setter>
-          </Style>
-        </ListBox.ItemContainerStyle>
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <DockPanel>
-              <Border Width="24"><Ellipse x:Name="Dot" Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,6,0,0" Visibility="Hidden"/></Border>
-              <StackPanel>
-                <DockPanel>
-                  <TextBlock x:Name="Time" DockPanel.Dock="Right" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="8,0,0,0" Text="{Binding Message.Date, Converter={StaticResource MailTime}}"/>
-                  <local:Icon x:Name="FlagMark" DockPanel.Dock="Right" Data="{StaticResource IconFlagged}" Filled="True" Width="15" Height="15" Foreground="{DynamicResource Flag}" Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Flagged"/>
-                  <local:Icon x:Name="FileMark" DockPanel.Dock="Right" Data="{StaticResource IconClip}" Width="14" Height="14" Foreground="{DynamicResource Second}" Margin="8,0,0,0" Visibility="Collapsed"/>
-                  <TextBlock x:Name="Sender" Text="{Binding Message.Sender}" TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
-                <TextBlock x:Name="Subject" Text="{Binding Message.Subject}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding Message.Preview}" Visibility="{DynamicResource PreviewLine}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
-              </StackPanel>
-            </DockPanel>
-            <DataTemplate.Triggers>
-              <DataTrigger Binding="{Binding Message.Flagged}" Value="True"><Setter TargetName="FlagMark" Property="Visibility" Value="Visible"/></DataTrigger>
-              <DataTrigger Binding="{Binding Message.HasFiles}" Value="True"><Setter TargetName="FileMark" Property="Visibility" Value="Visible"/></DataTrigger>
-              <DataTrigger Binding="{Binding Message.Unread}" Value="True">
-                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
-                <Setter TargetName="Sender" Property="FontWeight" Value="Bold"/>
-                <Setter TargetName="Subject" Property="FontWeight" Value="Bold"/>
-                <Setter TargetName="Time" Property="Foreground" Value="{DynamicResource Accent}"/>
-              </DataTrigger>
-            </DataTemplate.Triggers>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-        <TextBlock x:Name="ListNote" Style="{StaticResource Quiet}" FontSize="14" HorizontalAlignment="Center" Margin="32,48" TextWrapping="Wrap" TextAlignment="Center"/>
-      </Grid>
-    </DockPanel>
-
-    <DockPanel x:Name="Actions" Grid.Column="2" Margin="16,0,24,0" Visibility="{Binding Visibility, ElementName=Reader}" LastChildFill="False">
-      <Button x:Name="ReplyButton" Click="OnReply" ToolTip="R" AutomationProperties.Name="Reply" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Margin="0,0,4,0"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconReply}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Reply"/></StackPanel></Button>
-      <Button x:Name="ReplyAllButton" Click="OnReplyAll" ToolTip="A" AutomationProperties.Name="Reply all" Style="{StaticResource Flat}" Margin="0,0,4,0"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconReplyAll}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Reply all"/></StackPanel></Button>
-      <Button x:Name="ForwardButton" Click="OnForward" ToolTip="F" AutomationProperties.Name="Forward" Style="{StaticResource Flat}"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconForward}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Forward"/></StackPanel></Button>
-      <Button x:Name="PutBackButton" Content="Put back" Click="OnPutBack" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Padding="14,0"/>
-      <Button x:Name="DeleteButton" Click="OnDelete" ToolTip="Delete (Del)" AutomationProperties.Name="Delete" Style="{StaticResource IconOnly}" DockPanel.Dock="Right"><local:Icon Data="{StaticResource IconTrash}"/></Button>
-      <Button x:Name="UnreadButton" Click="OnToggleUnread" ToolTip="Mark unread (U)" AutomationProperties.Name="Mark unread" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="UnreadIcon" Data="{StaticResource IconUnread}"/></Button>
-      <Button x:Name="MoveButton" Click="OnMove" ToolTip="Move (M)" AutomationProperties.Name="Move" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon Data="{StaticResource IconMove}"/></Button>
-      <Button x:Name="FlagButton" Click="OnToggleFlag" ToolTip="Flag (S)" AutomationProperties.Name="Flag" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="FlagIcon" Data="{StaticResource IconFlagged}"/></Button>
-    </DockPanel>
-    <TextBlock Grid.Column="2" Text="New message" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="32,0" Visibility="{Binding Visibility, ElementName=ComposeSlot}"/>
-
-    <Grid Grid.Row="1" Grid.Column="2" Margin="1,1,0,0">
-      <DockPanel x:Name="Reader" Visibility="Hidden">
-        <ContentControl x:Name="ReplySlot" DockPanel.Dock="Bottom" Focusable="False"/>
-        <StackPanel DockPanel.Dock="Top" Margin="32,24,32,16">
-          <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
-          <DockPanel Margin="0,16,0,0">
-            <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource AccentBack}" VerticalAlignment="Top" Margin="0,0,12,0">
-              <TextBlock x:Name="ReadInitials" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <TextBlock x:Name="ReadDate" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
-            <StackPanel>
-              <TextBlock x:Name="ReadFrom" FontSize="17" TextTrimming="CharacterEllipsis"/>
-              <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-            </StackPanel>
+        </Button>
+        <Button x:Name="ShortNewButton" DockPanel.Dock="Right" Click="OnShortNew" ToolTip="New message (Ctrl+N)" AutomationProperties.Name="New message" Style="{StaticResource Primary}" Width="74" Height="36" Margin="6,0,0,0" Visibility="Collapsed">
+          <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="New"/></StackPanel>
+        </Button>
+        <Border Height="36" CornerRadius="8" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+          <DockPanel>
+            <local:Icon Data="{StaticResource IconSearch}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="11,0,0,0"/>
+            <Button x:Name="ClearSearch" DockPanel.Dock="Right" Click="OnClearSearch" ToolTip="Clear search" AutomationProperties.Name="Clear search" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="0,0,3,0" Visibility="Collapsed"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14" Foreground="{DynamicResource Second}"/></Button>
+            <Grid>
+              <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
+              <DockPanel x:Name="SearchHint" Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                <TextBlock x:Name="SearchKeys" DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Quiet}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Text="Search mail" Style="{StaticResource Quiet}" FontSize="14"/>
+              </DockPanel>
+            </Grid>
           </DockPanel>
-          <ItemsControl x:Name="Files" Margin="0,8,0,0">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Button Click="OnSaveFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" ToolTip="Save this file" AutomationProperties.Name="{Binding}">
-                  <DockPanel><local:Icon Data="{StaticResource IconClip}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
-                </Button>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Border x:Name="PicturesBar" Background="{DynamicResource Surface}" CornerRadius="8" Padding="14,8,8,8" Margin="0,14,0,0" Visibility="Collapsed">
-            <DockPanel>
-              <Button DockPanel.Dock="Right" Content="Show pictures" Click="OnShowPictures" Style="{StaticResource Outlined}" Height="30"/>
-              <TextBlock Style="{StaticResource Quiet}" VerticalAlignment="Center" TextWrapping="Wrap" Text="Pictures are hidden, so the sender can't tell you opened this."/>
-            </DockPanel>
-          </Border>
-        </StackPanel>
+        </Border>
+      </DockPanel>
+      <DockPanel Grid.Row="1" Margin="1,0,5,0">
+        <TextBlock x:Name="FolderName" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="31,0,16,6" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+        <TextBlock x:Name="SearchNote" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="16,0,16,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <Grid>
-          <web:WebView2 x:Name="Browser" AutomationProperties.Name="Message"/>
-          <Border x:Name="BodyNote" Background="{DynamicResource Back}" Visibility="Collapsed"><TextBlock x:Name="BodyNoteText" Style="{StaticResource Quiet}" Margin="32,4" TextWrapping="Wrap"/></Border>
+        <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
+                 VirtualizingPanel.VirtualizationMode="Recycling">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="AutomationProperties.Name" Value="{Binding Message.Subject}"/>
+              <!-- Left to itself, the list goes on laying rows out at their old width after it gets narrower, which cuts off the times. -->
+              <Setter Property="Width" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollContentPresenter}}"/>
+              <Setter Property="HorizontalAlignment" Value="Left"/>
+              <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <StackPanel>
+                      <TextBlock x:Name="Heading" Text="{Binding Heading}" Style="{StaticResource Quiet}" FontWeight="SemiBold" Margin="25,10,0,4"/>
+                      <Border x:Name="Back" CornerRadius="8" Padding="0,7,9,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                      <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      <DataTrigger Binding="{Binding Heading}" Value="New"><Setter TargetName="Heading" Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger>
+                      <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                      <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+                      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <DockPanel>
+                <Border Width="24"><Ellipse x:Name="Dot" Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,6,0,0" Visibility="Hidden"/></Border>
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock x:Name="Time" DockPanel.Dock="Right" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="8,0,0,0" Text="{Binding Message.Date, Converter={StaticResource MailTime}}"/>
+                    <local:Icon x:Name="FlagMark" DockPanel.Dock="Right" Data="{StaticResource IconFlagged}" Filled="True" Width="15" Height="15" Foreground="{DynamicResource Flag}" Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Flagged"/>
+                    <local:Icon x:Name="FileMark" DockPanel.Dock="Right" Data="{StaticResource IconClip}" Width="14" Height="14" Foreground="{DynamicResource Second}" Margin="8,0,0,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="Sender" Text="{Binding Message.Sender}" TextTrimming="CharacterEllipsis"/>
+                  </DockPanel>
+                  <TextBlock x:Name="Subject" Text="{Binding Message.Subject}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding Message.Preview}" Visibility="{DynamicResource PreviewLine}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
+                </StackPanel>
+              </DockPanel>
+              <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Message.Flagged}" Value="True"><Setter TargetName="FlagMark" Property="Visibility" Value="Visible"/></DataTrigger>
+                <DataTrigger Binding="{Binding Message.HasFiles}" Value="True"><Setter TargetName="FileMark" Property="Visibility" Value="Visible"/></DataTrigger>
+                <DataTrigger Binding="{Binding Message.Unread}" Value="True">
+                  <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+                  <Setter TargetName="Sender" Property="FontWeight" Value="Bold"/>
+                  <Setter TargetName="Subject" Property="FontWeight" Value="Bold"/>
+                  <Setter TargetName="Time" Property="Foreground" Value="{DynamicResource Accent}"/>
+                </DataTrigger>
+              </DataTemplate.Triggers>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+          <TextBlock x:Name="ListNote" Style="{StaticResource Quiet}" FontSize="14" HorizontalAlignment="Center" Margin="32,48" TextWrapping="Wrap" TextAlignment="Center"/>
         </Grid>
       </DockPanel>
-      <StackPanel x:Name="Start" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32,0,32,60">
-        <TextBlock Text="ACMail" FontFamily="Consolas" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
-        <TextBlock x:Name="StartText" Text="Aidan's Custom Domino Mail Application" Foreground="{DynamicResource Second}" HorizontalAlignment="Center" Margin="0,2,0,26"/>
-        <Button x:Name="StartNewButton" Command="ApplicationCommands.New" Style="{StaticResource StartButton}" Width="210" Height="36" AutomationProperties.Name="New message">
-          <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconPlus}" Width="14" Height="14" Margin="0,0,8,0"/><TextBlock Text="New message" FontSize="13"/></StackPanel>
-        </Button>
-      </StackPanel>
-      <ContentControl x:Name="ComposeSlot" Focusable="False" Visibility="Collapsed"/>
     </Grid>
 
-    <!-- Over the list, not the message: the browser draws on top of everything. -->
-    <Border x:Name="Toast" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16" Background="{DynamicResource Text}" CornerRadius="8" Padding="16,8,8,8" Visibility="Collapsed">
+    <Grid x:Name="Pane" Grid.Row="1" Grid.Column="2" Focusable="True" FocusVisualStyle="{x:Null}" KeyDown="OnPaneKey">
+      <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
+      <Border x:Name="PaneBack" Grid.Row="1" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1,1,0,0" CornerRadius="10,0,0,0"/>
+      <DockPanel>
+        <Button x:Name="BackButton" Click="OnBack" ToolTip="Back (Esc)" Style="{StaticResource Flat}" Padding="7,0,8,0" Margin="7,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+          <StackPanel Orientation="Horizontal">
+            <local:Icon Data="{StaticResource IconBack}" Width="18" Height="18"/>
+            <TextBlock x:Name="BackName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
+            <Border x:Name="WaitingBadge" Background="{DynamicResource Accent}" CornerRadius="10" Height="20" Padding="8,0" Margin="7,0,0,0" Visibility="Collapsed"><TextBlock x:Name="WaitingText" Foreground="{DynamicResource OnAccent}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></Border>
+          </StackPanel>
+        </Button>
+        <Grid>
+          <DockPanel x:Name="Actions" Visibility="{Binding Visibility, ElementName=Reader}" LastChildFill="False">
+            <Button x:Name="ReplyButton" Click="OnReply" ToolTip="R" AutomationProperties.Name="Reply" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Margin="0,0,4,0"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconReply}" Width="17" Height="17"/><TextBlock x:Name="ReplyLabel" Text="Reply" Margin="8,0,0,0"/></StackPanel></Button>
+            <Button x:Name="ReplyAllButton" Click="OnReplyAll" ToolTip="A" AutomationProperties.Name="Reply all" Style="{StaticResource Flat}" Margin="0,0,4,0"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconReplyAll}" Width="17" Height="17"/><TextBlock x:Name="ReplyAllLabel" Text="Reply all" Margin="8,0,0,0"/></StackPanel></Button>
+            <Button x:Name="ForwardButton" Click="OnForward" ToolTip="F" AutomationProperties.Name="Forward" Style="{StaticResource Flat}"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconForward}" Width="17" Height="17"/><TextBlock x:Name="ForwardLabel" Text="Forward" Margin="8,0,0,0"/></StackPanel></Button>
+            <Button x:Name="PutBackButton" Content="Put back" Click="OnPutBack" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Padding="14,0"/>
+            <Button x:Name="DeleteButton" Click="OnDelete" ToolTip="Delete (Del)" AutomationProperties.Name="Delete" Style="{StaticResource IconOnly}" DockPanel.Dock="Right"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+            <Button x:Name="UnreadButton" Click="OnToggleUnread" ToolTip="Mark unread (U)" AutomationProperties.Name="Mark unread" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="UnreadIcon" Data="{StaticResource IconUnread}"/></Button>
+            <Button x:Name="MoveButton" Click="OnMove" ToolTip="Move (M)" AutomationProperties.Name="Move" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon Data="{StaticResource IconMove}"/></Button>
+            <Button x:Name="FlagButton" Click="OnToggleFlag" ToolTip="Flag (S)" AutomationProperties.Name="Flag" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="FlagIcon" Data="{StaticResource IconFlagged}"/></Button>
+          </DockPanel>
+          <TextBlock Text="New message" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="{DynamicResource PadTitle}" Visibility="{Binding Visibility, ElementName=ComposeSlot}"/>
+        </Grid>
+      </DockPanel>
+      <Grid Grid.Row="1" Margin="1,1,0,0">
+        <DockPanel x:Name="Reader" Visibility="Hidden">
+          <ContentControl x:Name="ReplySlot" DockPanel.Dock="Bottom" Focusable="False"/>
+          <StackPanel DockPanel.Dock="Top" Margin="{DynamicResource PadReader}">
+            <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
+            <DockPanel Margin="0,16,0,0">
+              <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource AccentBack}" VerticalAlignment="Top" Margin="0,0,12,0">
+                <TextBlock x:Name="ReadInitials" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock x:Name="ReadDate" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
+              <StackPanel>
+                <TextBlock x:Name="ReadFrom" FontSize="17" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              </StackPanel>
+            </DockPanel>
+            <ItemsControl x:Name="Files" Margin="0,8,0,0">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Click="OnSaveFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" ToolTip="Save this file" AutomationProperties.Name="{Binding}">
+                    <DockPanel><local:Icon Data="{StaticResource IconClip}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Border x:Name="PicturesBar" Background="{DynamicResource Surface}" CornerRadius="8" Padding="14,8,8,8" Margin="0,14,0,0" Visibility="Collapsed">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Show pictures" Click="OnShowPictures" Style="{StaticResource Outlined}" Height="30"/>
+                <TextBlock Style="{StaticResource Quiet}" VerticalAlignment="Center" TextWrapping="Wrap" Text="Pictures are hidden, so the sender can't tell you opened this."/>
+              </DockPanel>
+            </Border>
+          </StackPanel>
+          <Grid>
+            <web:WebView2 x:Name="Browser" AutomationProperties.Name="Message"/>
+            <Border x:Name="BodyNote" Background="{DynamicResource Back}" Visibility="Collapsed"><TextBlock x:Name="BodyNoteText" Style="{StaticResource Quiet}" Margin="{DynamicResource PadNote}" TextWrapping="Wrap"/></Border>
+          </Grid>
+        </DockPanel>
+        <StackPanel x:Name="Start" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32,0,32,60">
+          <TextBlock Text="ACMail" FontFamily="Consolas" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="StartText" Text="Aidan's Custom Domino Mail Application" Foreground="{DynamicResource Second}" HorizontalAlignment="Center" Margin="0,2,0,26"/>
+          <Button x:Name="StartNewButton" Command="ApplicationCommands.New" Style="{StaticResource StartButton}" Width="210" Height="36" AutomationProperties.Name="New message">
+            <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="14" Height="14" Margin="0,0,8,0"/><TextBlock Text="New message" FontSize="13"/></StackPanel>
+          </Button>
+        </StackPanel>
+        <ContentControl x:Name="ComposeSlot" Focusable="False" Visibility="Collapsed"/>
+      </Grid>
+    </Grid>
+
+    <!-- The borders that can be dragged. They keep to the left of the message, since the browser would take the mouse. -->
+    <Thumb x:Name="SideEdge" Grid.RowSpan="3" HorizontalAlignment="Right" Width="6" Style="{StaticResource Edge}" DragDelta="OnEdgeDrag" DragCompleted="OnEdgeEnd" KeyDown="OnEdgeKey" AutomationProperties.Name="Resize folders"/>
+    <Thumb x:Name="ListEdge" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" Width="6" Margin="0,0,-1,0" Style="{StaticResource Edge}" DragDelta="OnEdgeDrag" DragCompleted="OnEdgeEnd" KeyDown="OnEdgeKey" AutomationProperties.Name="Resize mail list"/>
+
+    <!-- Over the list, or in a row of its own under a message that has the list's place: the browser draws on top of everything. -->
+    <Border x:Name="Toast" Grid.Row="1" Grid.Column="1" Panel.ZIndex="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16" Background="{DynamicResource Text}" CornerRadius="8" Padding="16,8,8,8" Visibility="Collapsed">
       <DockPanel>
         <Button x:Name="UndoButton" DockPanel.Dock="Right" Content="Undo" Command="ApplicationCommands.Undo" Style="{StaticResource Primary}" Height="32" Width="72" ToolTip="Ctrl+Z"/>
         <TextBlock x:Name="ToastText" Foreground="{DynamicResource Surface}" VerticalAlignment="Center" MinHeight="20" Margin="0,6,16,6" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Assertive"/>

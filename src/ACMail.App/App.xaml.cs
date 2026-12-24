@@ -39,7 +39,9 @@ public partial class App : Application
     /// <summary>True once ACMail is meant to end, not hide.</summary>
     public bool Quitting { get; set; }
 
-    public Preferences Preferences { get; private set; } = new();
+    /// <summary>Set directly only while a border is being dragged. Anything else goes through Change, which saves it.</summary>
+    public Preferences Preferences { get; set; } = new();
+    private Preferences _saved = new();
     public event Action? PreferencesChanged;
 
     /// <summary>An update started now would be cut off halfway.</summary>
@@ -52,7 +54,7 @@ public partial class App : Application
         base.OnStartup(e);
         SessionEnding += (_, _) => WindowsIsClosing = true;
         _data = Program.OpenData();
-        Preferences = _data.LoadPreferences();
+        Preferences = _saved = _data.LoadPreferences();
         ApplyLook();
         SystemEvents.UserPreferenceChanged += (_, change) => { if (change.Category == UserPreferenceCategory.General) Dispatcher.Invoke(ApplyLook); };
         _data.Log($"started {Program.Version}");
@@ -106,7 +108,8 @@ public partial class App : Application
     /// <summary>Saves a choice and puts it to use everywhere.</summary>
     public void Change(Preferences next)
     {
-        if (next == Preferences) return;
+        if (next == _saved) return;
+        _saved = next;
         var look = (next.Theme, next.TextSize, next.CompactList) != (Preferences.Theme, Preferences.TextSize, Preferences.CompactList);
         Preferences = next;
         try { _data.SavePreferences(next); }

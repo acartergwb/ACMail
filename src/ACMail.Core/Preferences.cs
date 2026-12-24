@@ -32,6 +32,10 @@ public sealed record Preferences
     public bool CountOnTaskbar { get; init; } = true;
     public int CheckSeconds { get; init; } = 30;
 
+    /// <summary>Set by dragging the borders. The list has a usual width for each size of window until then, written as 0.</summary>
+    public double SidebarWidth { get; init; } = 212;
+    public double ListWidth { get; init; }
+
     // Not choices, but things to do only once.
     public bool ToldAboutRunning { get; init; }
     /// <summary>The last version installed while nobody was looking. It is tried once, so a version that won't install can't restart the app over and over.</summary>

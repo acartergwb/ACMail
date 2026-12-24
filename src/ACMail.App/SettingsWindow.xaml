@@ -8,12 +8,22 @@
     <Style x:Key="Help" TargetType="TextBlock" BasedOn="{StaticResource Quiet}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,1,0,0"/></Style>
     <Style x:Key="Section" TargetType="Border"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="Padding" Value="0,16"/></Style>
     <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource Outlined}"><Setter Property="Padding" Value="14,0"/><Setter Property="Margin" Value="24,0,0,0"/><Setter Property="DockPanel.Dock" Value="Right"/></Style>
+    <!-- In a narrow window the pages are a row of icons, and only the open one says its name. -->
+    <ItemsPanelTemplate x:Key="PagesInARow"><UniformGrid Rows="1"/></ItemsPanelTemplate>
+    <DataTemplate x:Key="PageIcon">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" ToolTip="{Binding Name}">
+        <local:Icon Data="{Binding Icon}"/>
+      </StackPanel>
+    </DataTemplate>
   </Window.Resources>
   <Border x:Name="Card" Width="820" Height="600" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14">
     <DockPanel>
-      <Border DockPanel.Dock="Left" Width="200" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" CornerRadius="13,0,0,13" Padding="10,20">
+      <Border x:Name="Nav" DockPanel.Dock="Left" Width="200" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" CornerRadius="13,0,0,13" Padding="10,20">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="10,0,0,14"/>
+          <DockPanel DockPanel.Dock="Top" Margin="10,0,0,14">
+            <Button x:Name="CloseTop" DockPanel.Dock="Right" IsCancel="True" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="0,-4,0,-4" Foreground="{DynamicResource Second}" ToolTip="Close (Esc)" AutomationProperties.Name="Close settings" Visibility="Collapsed"><local:Icon Data="{StaticResource IconClose}" Width="15" Height="15"/></Button>
+            <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold"/>
+          </DockPanel>
           <ListBox x:Name="Pages" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnPage" AutomationProperties.Name="Settings">
             <ListBox.ItemContainerStyle>
               <Style TargetType="ListBoxItem">
@@ -41,12 +51,12 @@
         </DockPanel>
       </Border>
       <DockPanel>
-        <DockPanel DockPanel.Dock="Top" Margin="28,16,16,4">
+        <DockPanel x:Name="HeadingLine" DockPanel.Dock="Top" Margin="28,16,16,4">
           <Button x:Name="CloseButton" DockPanel.Dock="Right" IsCancel="True" Style="{StaticResource IconOnly}" Width="34" Foreground="{DynamicResource Second}" ToolTip="Close (Esc)" AutomationProperties.Name="Close settings"><local:Icon Data="{StaticResource IconClose}" Width="15" Height="15"/></Button>
           <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
         <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False">
-          <StackPanel Margin="28,0,28,24">
+          <StackPanel x:Name="PageBody" Margin="28,0,28,24">
             <Border x:Name="SignaturePart" Style="{StaticResource Section}" Padding="0,12,0,18">
               <StackPanel>
                 <Label Content="_Signature" Target="{Binding ElementName=SignatureText}" Foreground="{DynamicResource Text}" Padding="0,0,0,8"/>

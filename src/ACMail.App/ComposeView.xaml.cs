@@ -79,6 +79,8 @@ public partial class ComposeView : UserControl
 
     private void OnText(object sender, TextChangedEventArgs e) { if (IsInitialized && Note != null) OnChanged(); }
 
+    public void Warn(string text) => Say(text, "Warn");
+
     private void ShowNote() => Say(To.HasOutside || Cc.HasOutside || Bcc.HasOutside ? "This goes outside the company." : "", "Second");
 
     private void Say(string text, string color)

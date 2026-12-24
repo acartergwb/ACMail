@@ -67,12 +67,15 @@ internal sealed class FakeDomino : HttpMessageHandler
         HttpResponseMessage? list = null;
         lock (Inbox)
         {
-            if (path.EndsWith("/drafts")) return RefusesDrafts ? new(HttpStatusCode.InternalServerError) : Json(new JsonArray(Drafts.Select(d => (JsonNode)new JsonObject { ["@unid"] = d.Key, ["$62"] = "2030-01-01T00:00:00Z", ["$60"] = (string?)d.Value.People["subject"] }).ToArray()));
+            if (path.EndsWith("/drafts")) return RefusesDrafts ? new(HttpStatusCode.InternalServerError) : Json(new JsonArray(Drafts.Select(d => (JsonNode)new JsonObject { ["@unid"] = d.Key, ["$62"] = "", ["$55"] = "2030-01-01T00:00:00Z", ["$60"] = (string?)d.Value.People["subject"], ["$66"] = "CN=Lee Park/O=Company" }).ToArray()));
             if (path.EndsWith("/labels")) return Json(new JsonArray(Label("IN", "($Inbox)", true), Label("F1", "Projects", true), Label("V1", "By size", false)));
             if (path.EndsWith("/inbox")) { Lists++; list = List(Inbox, request, true); }
             if (list == null)
             {
             if (request.Method == HttpMethod.Get && path.EndsWith("/messages/F1")) return List(Projects, request, SortsOtherLists);
+            // Domino's trash and drafts can't be sorted by every column, and name their columns their own way.
+            if (request.Method == HttpMethod.Get && path.Contains("SoftDeletions"))
+                return request.RequestUri.Query.Contains("column") ? new(HttpStatusCode.BadRequest) : Json(new JsonArray(Trash.Select(m => (JsonNode)new JsonObject { ["@unid"] = m.Unid, ["$74"] = m.Subject, ["$102"] = "CN=Dana Ruiz/O=Company", ["$68"] = m.Date.ToString("O") }).ToArray()));
             if (path.EndsWith("/sent")) return List(Inbox, request, SortsOtherLists);
             if (request.Method == HttpMethod.Patch)
             {

@@ -218,4 +218,23 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(120, _store.Count(Folder.Inbox));
         Assert.Empty(_store.WithoutBody(200, 10, true));
     }
+
+    [Fact]
+    public async Task Drafts_and_trash_are_listed_and_trash_can_be_put_back()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var unid = Newest;
+        await _sync.DeleteAsync(unid, Folder.Inbox, Ct);
+        await _sync.FetchListAsync(Folder.Trash, 0, 200, Ct);
+        var row = Assert.Single(_store.List(Folder.Trash, 0, 10));
+        Assert.Equal((unid, "Subject 120", "Dana Ruiz", _domino.Trash[0].Date), (row.Unid, row.Subject, row.Sender, row.Date));
+        await _sync.PutBackAsync(unid, Ct);
+        Assert.Empty(_store.List(Folder.Trash, 0, 10));
+        Assert.Equal(unid, _store.List(Folder.Inbox, 0, 1)[0].Unid);
+
+        await new DominoClient(FakeDomino.Address, "sam", "right", _domino).CreateDraftAsync("sam@company.example", OutgoingMail.New("") with { Subject = "Plan" }, Ct);
+        await _sync.FetchListAsync(Folder.Drafts, 0, 200, Ct);
+        var draft = Assert.Single(_store.List(Folder.Drafts, 0, 10));
+        Assert.Equal(("Plan", "To Lee Park", 2030), (draft.Subject, draft.Sender, draft.Date.Year));
+    }
 }

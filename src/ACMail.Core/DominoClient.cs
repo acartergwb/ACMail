@@ -72,7 +72,8 @@ public sealed class DominoClient : IDisposable
     {
         // Each view names its columns differently.
         var mine = folder == Folder.Sent || folder == Folder.Drafts;
-        var (date, subject, person) = folder == Folder.Sent ? ("$62", "$65", "$82") : folder == Folder.Drafts ? ("$62", "$60", "$55") : ("$70", "$73", "$93");
+        var (date, subject, person) = folder == Folder.Sent ? ("$62", "$65", "$82") : folder == Folder.Drafts ? ("$55", "$60", "$66")
+            : folder == Folder.Trash ? ("$68", "$74", "$102") : ("$70", "$73", "$93");
         var path = Pim + (folder == Folder.Sent ? "sent?" : folder == Folder.Drafts ? "drafts?" : folder == Folder.Inbox ? "inbox?unread=true&"
             : $"messages/{Uri.EscapeDataString(folder == Folder.Trash ? TrashView : folder.Id)}?unread=true&");
         JsonNode? json;

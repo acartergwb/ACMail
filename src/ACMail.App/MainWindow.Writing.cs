@@ -47,7 +47,9 @@ public partial class MainWindow
     {
         if (_open is not { } message || _shown is not { } content) return;
         await CloseComposeAsync();
-        StartCompose(OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature), true);
+        var reply = OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature);
+        StartCompose(reply, true);
+        if (reply.To.Count == 0) _compose!.Warn($"Domino has no email address for {message.Sender}, so add it yourself.");
     }
 
     private async Task ForwardAsync()
@@ -72,7 +74,13 @@ public partial class MainWindow
             // Always read again: it may have been changed in Notes.
             var content = await Task.Run(() => _domino.MessageAsync(message.Unid, _closing.Token));
             if (await FilesAsync(message.Unid, content) is { } files && _folder == Folder.Drafts && _compose == null && (Messages.SelectedItem as MailRow)?.Message.Unid == message.Unid)
-                StartCompose(OutgoingMail.FromDraft(message.Subject, content, files), false, 0, message.Unid);
+            {
+                var draft = OutgoingMail.FromDraft(message.Subject, content, files);
+                StartCompose(draft, false, 0, message.Unid);
+                // Notes can save people by name only. They must not drop off without a word.
+                var lost = new[] { (content.To, draft.To), (content.Cc, draft.Cc), (content.Bcc, draft.Bcc) }.Where(p => p.Item1 != "" && p.Item2.Count == 0).Select(p => p.Item1).ToList();
+                if (lost.Count > 0) _compose!.Warn("Notes saved these people by name only, so add them again: " + string.Join(", ", lost));
+            }
         }
         catch (OperationCanceledException) { }
         catch (DominoException e) { Show(new SyncStatus(SyncState.Offline, "The draft could not be opened. " + e.Message)); }

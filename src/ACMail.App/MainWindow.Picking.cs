@@ -51,7 +51,19 @@ public partial class MainWindow
     {
         _wanted = WholeList;
         if (IsFetched(_folder) && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) await FetchListAsync(0, true); else await ReloadAsync();
-        Messages.SelectAll();
+        await PickTheseAsync(_rows.Select(r => r.Message.Unid).ToHashSet());
+    }
+
+    private Task PickOneAsync(StoredMessage message, bool on) => PickTheseAsync(on ? [.. _picked, message.Unid] : _picked.Where(u => u != message.Unid).ToHashSet());
+
+    private async Task PickTheseAsync(HashSet<string> unids)
+    {
+        await CloseComposeAsync();
+        if (_open != null) CloseMessage();
+        _picked = unids;
+        _filling = true;
+        KeepPicked();
+        _filling = false;
     }
 
     /// <summary>Puts the selection back after the list was filled again, without the messages that left it.</summary>
@@ -96,56 +108,61 @@ public partial class MainWindow
         var (trash, own) = (Listed == Folder.Trash, IsOwn(Listed));
         return key switch
         {
-            Key.U when !trash && !own => MarkPickedAsync,
-            Key.S when !trash => FlagPickedAsync,
+            Key.U when !trash && !own => () => MarkAsync(Picked),
+            Key.S when !trash => () => FlagAsync(Picked),
             Key.M when !trash && !own => () => { ShowPickedPlaces(); return Task.CompletedTask; },
-            Key.Delete when !trash => DeletePickedAsync,
+            Key.Delete when !trash => () => DeleteAsync(Picked),
             _ => null
         };
     }
 
-    private async void OnPickUnread(object sender, RoutedEventArgs e) => await MarkPickedAsync();
-    private async void OnPickFlag(object sender, RoutedEventArgs e) => await FlagPickedAsync();
+    private async void OnPickUnread(object sender, RoutedEventArgs e) => await MarkAsync(Picked);
+    private async void OnPickFlag(object sender, RoutedEventArgs e) => await FlagAsync(Picked);
     private void OnPickMove(object sender, RoutedEventArgs e) => ShowPickedPlaces();
-    private async void OnPickDelete(object sender, RoutedEventArgs e) => await DeletePickedAsync();
+    private async void OnPickDelete(object sender, RoutedEventArgs e) => await DeleteAsync(Picked);
 
     /// <summary>All read if any isn't, and otherwise all unread. Only the ones that change are touched, so that Undo is exact.</summary>
-    private async Task MarkPickedAsync()
+    private async Task MarkAsync(IReadOnlyList<StoredMessage> messages)
     {
-        var unread = !Picked.Any(m => m.Unread);
-        var differ = Picked.Where(m => m.Unread != unread).Select(m => m.Unid).ToHashSet();
-        var unids = (await HomesAsync()).Where(h => !IsOwn(h.Home)).SelectMany(h => h.Unids).Where(differ.Contains).ToList();
+        var unread = !messages.Any(m => m.Unread);
+        var differ = messages.Where(m => m.Unread != unread).Select(m => m.Unid).ToHashSet();
+        var unids = (await HomesAsync(messages)).Where(h => !IsOwn(h.Home)).SelectMany(h => h.Unids).Where(differ.Contains).ToList();
         await ChangePickedAsync(unids, () => _sync.SetUnreadAsync(unids, unread, _closing.Token), $"{Count(unids.Count)} marked {(unread ? "unread" : "read")}", () => _sync.SetUnreadAsync(unids, !unread, _closing.Token));
     }
 
-    private async Task FlagPickedAsync()
+    private async Task FlagAsync(IReadOnlyList<StoredMessage> messages)
     {
-        var flagged = Picked.Any(m => !m.Flagged);
-        var unids = Picked.Where(m => m.Flagged != flagged && !IsLocal(m)).Select(m => m.Unid).ToList();
+        var flagged = messages.Any(m => !m.Flagged);
+        var unids = messages.Where(m => m.Flagged != flagged && !IsLocal(m)).Select(m => m.Unid).ToList();
         await ChangePickedAsync(unids, () => _sync.SetFlaggedAsync(unids, flagged, _closing.Token), $"{Count(unids.Count)} {(flagged ? "flagged" : "no longer flagged")}", () => _sync.SetFlaggedAsync(unids, !flagged, _closing.Token));
     }
 
-    private void ShowPickedPlaces() => ShowPlaces(PickMove, Listed, MovePickedAsync);
+    private void ShowPickedPlaces() => ShowPlaces(PickMove, Listed, to => MoveAsync(Picked, to));
 
-    private async Task MovePickedAsync(Folder to)
+    private async Task MoveAsync(IReadOnlyList<StoredMessage> messages, Folder to)
     {
-        var homes = (await HomesAsync()).Where(h => h.Home != to && !IsOwn(h.Home)).ToList();
+        var homes = (await HomesAsync(messages)).Where(h => h.Home != to && !IsOwn(h.Home)).ToList();
         await ChangePickedAsync(homes.SelectMany(h => h.Unids).ToList(), () => EachAsync(homes, h => _sync.MoveAsync(h.Unids, h.Home, to, _closing.Token)),
             $"{Count(homes.Sum(h => h.Unids.Count))} moved to {to.Name}", () => EachAsync(homes, h => _sync.MoveAsync(h.Unids, to, h.Home, _closing.Token)));
     }
 
-    private async Task DeletePickedAsync()
+    private async Task DeleteAsync(IReadOnlyList<StoredMessage> messages)
     {
-        var homes = await HomesAsync();
+        var homes = await HomesAsync(messages);
         var count = homes.Sum(h => h.Unids.Count);
-        if (count == 0 || !ConfirmWindow.Ask(this, $"Delete {Count(count)}?", count == 1 ? "It goes to Trash, where you can put it back." : "They go to Trash, where you can put them back.", "Delete")) return;
+        // One is quick to undo. Many are asked about first.
+        if (count == 0) return;
+        if (count > 1 && !ConfirmWindow.Ask(this, $"Delete {Count(count)}?", "They go to Trash, where you can put them back.", "Delete")) return;
         await ChangePickedAsync(homes.SelectMany(h => h.Unids).ToList(), () => EachAsync(homes, h => _sync.DeleteAsync(h.Unids, h.Home, _closing.Token)),
             $"{Count(count)} moved to Trash", () => EachAsync(homes, h => _sync.RestoreAsync(h.Unids, h.Home, _closing.Token)));
     }
 
-    private async void OnPickPutBack(object sender, RoutedEventArgs e)
+    private async void OnPickPutBack(object sender, RoutedEventArgs e) => await PutBackAsync(Picked);
+
+    private async Task PutBackAsync(IReadOnlyList<StoredMessage> messages)
     {
-        var unids = Picked.Select(m => m.Unid).ToList();
+        var unids = messages.Select(m => m.Unid).ToList();
+        if (unids.Contains(_open?.Unid ?? "")) CloseMessage();
         if (await TryAsync(() => _sync.PutBackAsync(unids, _closing.Token), "Some messages were not put back.")) ShowToast($"{Count(unids.Count)} put back", null);
     }
 
@@ -160,10 +177,10 @@ public partial class MainWindow
 
     private static bool IsLocal(StoredMessage message) => message.Unid.StartsWith(LocalId, StringComparison.Ordinal);
 
-    /// <summary>The picked messages by the list each is in. Search results and Flagged mix several. A draft that is only on this computer isn't on Domino to be changed.</summary>
-    private async Task<List<(Folder Home, List<string> Unids)>> HomesAsync()
+    /// <summary>Messages by the list each is in. Search results and Flagged mix several. A draft that is only on this computer isn't on Domino to be changed.</summary>
+    private async Task<List<(Folder Home, List<string> Unids)>> HomesAsync(IReadOnlyList<StoredMessage> messages)
     {
-        var unids = Picked.Where(m => !IsLocal(m)).Select(m => m.Unid).ToList();
+        var unids = messages.Where(m => !IsLocal(m)).Select(m => m.Unid).ToList();
         if (Listed is { } folder) return [(folder, unids)];
         return await Task.Run(() => unids.Select(u => (Unid: u, Home: HomeOf(u))).Where(u => u.Home != null).GroupBy(u => u.Home!).Select(g => (g.Key, g.Select(u => u.Unid).ToList())).ToList());
     }

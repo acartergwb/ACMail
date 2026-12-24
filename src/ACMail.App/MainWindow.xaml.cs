@@ -399,6 +399,11 @@ public partial class MainWindow : Window
         await CloseComposeAsync();
         if (Messages.SelectedItem is not MailRow { Message: var still } || still.Unid != message.Unid) return;
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
+        await OpenAsync(message);
+    }
+
+    private async Task OpenAsync(StoredMessage message)
+    {
         (_open, _shown, _pictures) = (message, null, Chosen.AlwaysShowPictures);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
         ShowSender(new Person(message.Sender, ""));
@@ -411,6 +416,11 @@ public partial class MainWindow : Window
         Arrange();
         ShowActions();
         await ShowOpenAsync();
+        _ = MarkReadAsync(message);
+    }
+
+    private async Task MarkReadAsync(StoredMessage message)
+    {
         if (!message.Unread || _shown == null || Chosen.ReadWhen == ReadWhen.WhenIChoose) return;
         if (Chosen.ReadWhen != ReadWhen.AtOnce) await Task.Delay(ReadAfter);
         if (_open?.Unid == message.Unid && _open.Unread) await SetUnreadAsync(message.Unid, false);
@@ -612,11 +622,16 @@ public partial class MainWindow : Window
 
     private void ShowPlaces(Button from, Folder? home, Func<Folder, Task> move)
     {
+        ShowMenu(from, (menu, button) => new(button.Width - menu.Width, button.Height), Places(home, move));
+    }
+
+    private List<object> Places(Folder? home, Func<Folder, Task> move)
+    {
         var items = SyncEngine.Folders(_store).Prepend(Folder.Inbox).Where(f => f != home)
             .Select(f => (object)Item(f.Name, f == Folder.Inbox ? "Inbox" : "Folder", async () => await move(f))).ToList();
         items.Add(new Separator());
         items.Add(Item("New folder", "Plus", async () => { if (NewFolder() is { } made) await move(made); }));
-        ShowMenu(from, (menu, button) => new(button.Width - menu.Width, button.Height), items);
+        return items;
     }
 
     private Task MoveAsync(StoredMessage message, Folder from, Folder to) =>

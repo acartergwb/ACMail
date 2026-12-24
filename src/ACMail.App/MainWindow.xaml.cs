@@ -319,11 +319,11 @@ public partial class MainWindow : Window
     {
         if (people.Count == 0) return;
         if (ReadTo.Inlines.Count > 0) ReadTo.Inlines.Add(new LineBreak());
-        ReadTo.Inlines.Add(new Italic(new Run(label + " ")));
+        ReadTo.Inlines.Add(label + " ");
         for (var i = 0; i < Math.Min(people.Count, NamesShown); i++)
         {
             if (i > 0) ReadTo.Inlines.Add(", ");
-            ReadTo.Inlines.Add(NameOf(people[i]));
+            ReadTo.Inlines.Add(new Italic(NameOf(people[i])));
         }
         if (people.Count > NamesShown)
             ReadTo.Inlines.Add(new Run($" and {people.Count - NamesShown} more") { ToolTip = string.Join("\n", people.Skip(NamesShown).Select(p => p.Name)) });

@@ -65,7 +65,7 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         // A bordered table with nothing in it is an empty box on the page. Notes puts them around things that
         // were taken out above. The innermost come first, since one may be all that another holds.
         foreach (var table in document.DocumentNode.Descendants("table").Reverse().ToList())
-            if (HasBorder(table) && !table.Descendants("img").Any(i => !IsSpacer(i.GetAttributeValue("src", ""))) && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
+            if (HasBorder(table) && !table.Descendants("img").Any(i => !IsSpacer(i)) && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
         var styles = document.DocumentNode.Descendants("style").ToList();
         var css = string.Concat(styles.Select(s => s.OuterHtml));
         foreach (var style in styles) style.Remove();
@@ -74,8 +74,10 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
     }
 
     /// <summary>A picture of a pixel or two, which Notes and newsletters use as invisible padding.</summary>
-    private static bool IsSpacer(string address)
+    private static bool IsSpacer(HtmlNode image)
     {
+        if (image.GetAttributeValue("width", int.MaxValue) <= 2 && image.GetAttributeValue("height", int.MaxValue) <= 2) return true;
+        var address = image.GetAttributeValue("src", "");
         var start = address.IndexOf(";base64,", StringComparison.Ordinal) + 8;
         var head = new byte[24];
         if (!address.StartsWith("data:image/", StringComparison.Ordinal) || start < 8 || address.Length < start + 16

@@ -7,23 +7,23 @@
       <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,8,24,8">
         <StackPanel>
           <DockPanel x:Name="ToLine" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="OnLine">
-            <TextBlock Text="To:" Style="{StaticResource Quiet}" FontSize="14" FontStyle="Italic" Margin="0,8,8,0"/>
+            <TextBlock Text="To:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,8,8,0"/>
             <Button x:Name="MorePeople" DockPanel.Dock="Right" Content="Cc and Bcc" Click="OnMorePeople" Style="{StaticResource Flat}" Foreground="{DynamicResource Second}" VerticalAlignment="Top" Cursor="Arrow"/>
             <local:PeopleBox x:Name="To"/>
           </DockPanel>
           <DockPanel x:Name="CcLine" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="OnLine">
-            <TextBlock Text="Cc:" Style="{StaticResource Quiet}" FontSize="14" FontStyle="Italic" Margin="0,8,8,0"/>
+            <TextBlock Text="Cc:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,8,8,0"/>
             <local:PeopleBox x:Name="Cc"/>
           </DockPanel>
           <DockPanel x:Name="BccLine" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="OnLine">
-            <TextBlock Text="Bcc:" Style="{StaticResource Quiet}" FontSize="14" FontStyle="Italic" Margin="0,8,8,0"/>
+            <TextBlock Text="Bcc:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,8,8,0"/>
             <local:PeopleBox x:Name="Bcc"/>
           </DockPanel>
         </StackPanel>
       </Border>
       <Border x:Name="SubjectLine" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,6,24,6">
         <DockPanel>
-          <TextBlock Text="Subject:" Style="{StaticResource Quiet}" FontSize="14" FontStyle="Italic" Margin="0,0,8,0" VerticalAlignment="Center"/>
+          <TextBlock Text="Subject:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
           <TextBox x:Name="SubjectBox" Style="{StaticResource Bare}" Height="38" FontSize="16" FontWeight="SemiBold" VerticalContentAlignment="Center" MaxLength="900" TextChanged="OnText" SpellCheck.IsEnabled="True" AutomationProperties.Name="Subject"/>
         </DockPanel>
       </Border>

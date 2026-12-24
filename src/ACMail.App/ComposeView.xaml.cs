@@ -20,7 +20,7 @@ public partial class ComposeView : UserControl
     /// <summary>Raised a moment after typing stops.</summary>
     public event Action? Paused;
 
-    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, string myDomain)
+    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, string myDomain)
     {
         InitializeComponent();
         _start = start;
@@ -28,6 +28,7 @@ public partial class ComposeView : UserControl
         foreach (var (box, people, name) in new[] { (To, start.To, "To"), (Cc, start.Cc, "Cc"), (Bcc, start.Bcc, "Bcc") })
         {
             box.Suggest = suggest;
+            box.Named = named;
             box.MyDomain = myDomain;
             box.SetName(name);
             box.Set(people);
@@ -91,8 +92,16 @@ public partial class ComposeView : UserControl
 
     private void ShowMorePeople(bool show)
     {
-        Cc.Visibility = CcLabel.Visibility = Bcc.Visibility = BccLabel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        CcLine.Visibility = BccLine.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         MorePeople.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>A click anywhere on a line of people goes to where the typing is.</summary>
+    private void OnLine(object sender, MouseButtonEventArgs e)
+    {
+        var line = (FrameworkElement)sender;
+        (line == ToLine ? To : line == CcLine ? Cc : Bcc).FocusTyping();
+        e.Handled = true;
     }
 
     private void OnMorePeople(object sender, RoutedEventArgs e) { ShowMorePeople(true); Cc.FocusTyping(); }

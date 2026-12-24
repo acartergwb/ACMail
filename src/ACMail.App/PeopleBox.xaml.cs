@@ -14,6 +14,8 @@ public partial class PeopleBox : UserControl
     public PeopleBox() => InitializeComponent();
 
     public Func<string, IReadOnlyList<Person>> Suggest { get; set; } = _ => [];
+    /// <summary>Gives names to people known by address only.</summary>
+    public Func<IReadOnlyList<string>, IReadOnlyList<string>> Named { get; set; } = people => people;
     public string MyDomain { get; set; } = "";
     public event Action? Changed;
 
@@ -29,7 +31,7 @@ public partial class PeopleBox : UserControl
     public void Set(IEnumerable<string> people)
     {
         _people.Clear();
-        _people.AddRange(people);
+        _people.AddRange(Named([.. people]));
         Draw();
     }
 
@@ -46,7 +48,7 @@ public partial class PeopleBox : UserControl
 
     private void Add(IEnumerable<string> people)
     {
-        foreach (var person in people)
+        foreach (var person in Named([.. people]))
             if (!_people.Any(p => OutgoingMail.BareAddress(p) == OutgoingMail.BareAddress(person))) _people.Add(person);
         Draw();
         Changed?.Invoke();

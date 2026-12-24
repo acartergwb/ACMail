@@ -296,7 +296,8 @@ public partial class MainWindow : Window
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
         (_open, _shown, _pictures) = (message, null, false);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
-        (ReadFrom.Text, ReadFrom.ToolTip) = (message.Sender, null);
+        ReadInitials.Text = Initials(message.Sender);
+        ShowSender(new Person(message.Sender, ""));
         ReadDate.Text = When(message.Date.LocalDateTime);
         ReadTo.Inlines.Clear();
         Files.ItemsSource = null;
@@ -318,14 +319,38 @@ public partial class MainWindow : Window
     {
         if (people.Count == 0) return;
         if (ReadTo.Inlines.Count > 0) ReadTo.Inlines.Add(new LineBreak());
-        ReadTo.Inlines.Add(label + " ");
+        ReadTo.Inlines.Add(new Italic(new Run(label + " ")));
         for (var i = 0; i < Math.Min(people.Count, NamesShown); i++)
         {
             if (i > 0) ReadTo.Inlines.Add(", ");
-            ReadTo.Inlines.Add(new Run(people[i].Name) { ToolTip = About(people[i]) });
+            ReadTo.Inlines.Add(NameOf(people[i]));
         }
         if (people.Count > NamesShown)
             ReadTo.Inlines.Add(new Run($" and {people.Count - NamesShown} more") { ToolTip = string.Join("\n", people.Skip(NamesShown).Select(p => p.Name)) });
+    }
+
+    /// <summary>Sent mail is listed as "To" someone, which is said again below.</summary>
+    private void ShowSender(Person sender)
+    {
+        ReadFrom.Inlines.Clear();
+        var name = NameOf(sender);
+        name.FontWeight = FontWeights.SemiBold;
+        if (Home != Folder.Sent) ReadFrom.Inlines.Add(new Run("From: "));
+        ReadFrom.Inlines.Add(name);
+    }
+
+    private static Run NameOf(Person person)
+    {
+        var name = new Run(person.Name) { ToolTip = About(person) };
+        name.SetResourceReference(TextElement.ForegroundProperty, "Accent");
+        return name;
+    }
+
+    /// <summary>The first letters of the first and last name.</summary>
+    private static string Initials(string sender)
+    {
+        var names = (sender.StartsWith("To ", StringComparison.Ordinal) ? sender[3..] : sender).Split(',')[0].Split(' ').Where(n => n != "" && char.IsLetterOrDigit(n[0])).ToList();
+        return (names.Count == 0 ? "" : names.Count == 1 ? names[0][..1] : names[0][..1] + names[^1][..1]).ToUpperInvariant();
     }
 
     private static string About(Person person) => person.Address == "" ? person.Name + "\nNo email address on this message" : person.Name == person.Address ? person.Address : person.Name + "\n" + person.Address;
@@ -356,13 +381,14 @@ public partial class MainWindow : Window
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;
-        var (to, cc) = await Task.Run(() => (WithNames(MessageParser.Names(content.To)), WithNames(MessageParser.Names(content.Cc))));
+        var (to, cc, bcc) = await Task.Run(() => (WithNames(MessageParser.Names(content.To)), WithNames(MessageParser.Names(content.Cc)), WithNames(MessageParser.Names(content.Bcc))));
         if (unid != _open?.Unid) return;
         _shown = content;
-        if (Home != Folder.Sent && MessageParser.Names(content.FromAddress).FirstOrDefault() is { } sender) ReadFrom.ToolTip = About(sender with { Name = _open.Sender });
+        if (Home != Folder.Sent && MessageParser.Names(content.FromAddress).FirstOrDefault() is { } sender) ShowSender(sender with { Name = _open.Sender });
         ReadTo.Inlines.Clear();
-        AddPeople("To", to);
-        AddPeople("Cc", cc);
+        AddPeople("To:", to);
+        AddPeople("Cc:", cc);
+        AddPeople("Bcc:", bcc);
         Files.ItemsSource = content.Attachments;
         ShowPage();
         if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, content);

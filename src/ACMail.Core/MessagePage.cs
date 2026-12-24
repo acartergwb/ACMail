@@ -65,12 +65,25 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         // A bordered table with nothing in it is an empty box on the page. Notes puts them around things that
         // were taken out above. The innermost come first, since one may be all that another holds.
         foreach (var table in document.DocumentNode.Descendants("table").Reverse().ToList())
-            if (HasBorder(table) && !table.Descendants("img").Any() && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
+            if (HasBorder(table) && !table.Descendants("img").Any(i => !IsSpacer(i.GetAttributeValue("src", ""))) && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
         var styles = document.DocumentNode.Descendants("style").ToList();
         var css = string.Concat(styles.Select(s => s.OuterHtml));
         foreach (var style in styles) style.Remove();
         var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
         return (css, body.InnerHtml);
+    }
+
+    /// <summary>A picture of a pixel or two, which Notes and newsletters use as invisible padding.</summary>
+    private static bool IsSpacer(string address)
+    {
+        var start = address.IndexOf(";base64,", StringComparison.Ordinal) + 8;
+        var head = new byte[24];
+        if (!address.StartsWith("data:image/", StringComparison.Ordinal) || start < 8 || address.Length < start + 16
+            || !Convert.TryFromBase64String(address.Substring(start, Math.Min(32, (address.Length - start) / 4 * 4)), head, out var size)) return false;
+        // Where each format keeps its width and height.
+        var (width, height) = head[0] == 'G' && size >= 10 ? (head[6] | head[7] << 8, head[8] | head[9] << 8)
+            : head[1] == 'P' && size >= 24 ? (head[18] << 8 | head[19], head[22] << 8 | head[23]) : (int.MaxValue, int.MaxValue);
+        return width <= 2 && height <= 2;
     }
 
     private static bool HasBorder(HtmlNode table) =>

@@ -46,12 +46,12 @@ public partial class MainWindow
         if (_open is not { } message || _shown is not { } content) return;
         await CloseComposeAsync();
         var reply = OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature);
-        reply = reply with { To = Named(reply.To), Cc = Named(reply.Cc) };
         StartCompose(reply, true);
         if (reply.To.Count == 0) _compose!.Warn($"Domino has no email address for {message.Sender}, so add it yourself.");
         else if (all && WithoutAddress(content.To, content.Cc) is { Length: > 0 } missing) _compose!.Warn($"Not on this reply, because Domino gives no email address for them: {missing}");
     }
 
+    /// <summary>The same people, with names for those typed or stored by address only.</summary>
     private IReadOnlyList<string> Named(IReadOnlyList<string> people) =>
         WithNames(people.SelectMany(MessageParser.Names).ToList()).Select(p => p.Name == p.Address ? p.Address : OutgoingMail.Address($"\"{p.Name.Replace("\"", "")}\" <{p.Address}>") ?? p.Address).ToList();
 
@@ -117,7 +117,7 @@ public partial class MainWindow
     private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
     {
         (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
-        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), MyDomain);
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, MyDomain);
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;

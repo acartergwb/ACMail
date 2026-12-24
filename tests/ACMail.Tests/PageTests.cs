@@ -98,6 +98,8 @@ public class PageTests
     [InlineData("<table border=\"1\"><tr><td>&nbsp;<br></td></tr></table>", false)]
     [InlineData("<table border=1><tr><td><table border=1><tr><td><a href=\"/m.nsf/0/$FILE/a.pdf\">a.pdf</a></td></tr></table></td></tr></table>", false)]
     [InlineData("<table style=\"border:1px solid\"><tr><td> </td></tr></table>", false)]
+    [InlineData("<table border=1><tr><td><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></td></tr></table>", false)]
+    [InlineData("<table border=1><tr><td><img src=\"data:image/gif;base64,R0lGODlhMAAwAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></td></tr></table>", true)]
     [InlineData("<table border=1><tr><td>Total</td></tr></table>", true)]
     [InlineData("<table border=1><tr><td><img src=\"data:image/png;base64,AA\"></td></tr></table>", true)]
     [InlineData("<table bgcolor=red height=4><tr><td></td></tr></table>", true)]

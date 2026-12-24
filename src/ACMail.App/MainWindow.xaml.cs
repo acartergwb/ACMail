@@ -163,7 +163,7 @@ public partial class MainWindow : Window
 
     private async Task SyncAsync()
     {
-        _sync.MailArrived += mail => Dispatcher.InvokeAsync(() => Alert(mail));
+        _sync.MailArrived += mail => Dispatcher.InvokeAsync(() => { OnArrived(mail.Count); Alert(mail); });
         _sync.StatusChanged += status => Dispatcher.InvokeAsync(() => Show(status));
         _sync.MailChanged += () => Dispatcher.InvokeAsync(async () => { await ReloadAsync(); if (_shown == null) await ShowOpenAsync(); });
         try { await Task.Run(() => _sync.RunAsync(_closing.Token)); }
@@ -182,7 +182,9 @@ public partial class MainWindow : Window
         _synced |= status.State == SyncState.UpToDate;
         ShowWorking(status.State == SyncState.Working);
         Status.Text = status.Text;
-        Status.SetResourceReference(ForegroundProperty, status.State == SyncState.Offline ? "Warn" : "Second");
+        _offline = status.State == SyncState.Offline;
+        Status.SetResourceReference(ForegroundProperty, _offline ? "Warn" : "Second");
+        ShowTrouble();
         ShowListNote();
     }
 
@@ -232,6 +234,7 @@ public partial class MainWindow : Window
         });
         if (load != _loads) return;
         ShowCount(fresh);
+        ShowFolderName();
         _filling = true;
         Fill(_folderRows, folders, r => r.Folder.Id);
         Fill(_ownRows, own, r => r.Folder.Id);
@@ -351,7 +354,7 @@ public partial class MainWindow : Window
         _wanted = PageSize;
         if (SearchBox.Text != "") SearchBox.Text = "";
         await ReloadAsync();
-        if (_rows.FirstOrDefault(r => r.Message.Unid == unid) is not { } row) return;
+        if (_rows.FirstOrDefault(r => r.Message.Unid == unid) is not { } row) { if (_shared && _compose == null) await GoBackAsync(); return; }
         Messages.ScrollIntoView(row);
         Messages.SelectedItem = row;
     }
@@ -364,8 +367,10 @@ public partial class MainWindow : Window
         SearchBox.Focus();
     }
 
-    private void OnFind(object sender, ExecutedRoutedEventArgs e)
+    private async void OnFind(object sender, ExecutedRoutedEventArgs e)
     {
+        CloseMenu();
+        if (_shared && PaneOpen) await GoBackAsync();
         SearchBox.Focus();
         SearchBox.SelectAll();
     }
@@ -388,6 +393,7 @@ public partial class MainWindow : Window
         PicturesBar.Visibility = Visibility.Collapsed;
         Start.Visibility = Visibility.Collapsed;
         Reader.Visibility = Visibility.Visible;
+        Arrange();
         ShowActions();
         await ShowOpenAsync();
         if (!message.Unread || _shown == null || Chosen.ReadWhen == ReadWhen.WhenIChoose) return;
@@ -519,6 +525,7 @@ public partial class MainWindow : Window
         (_open, _shown) = (null, null);
         Reader.Visibility = Visibility.Hidden;
         Start.Visibility = Visibility.Visible;
+        Arrange();
     }
 
     // ---- changes
@@ -530,7 +537,6 @@ public partial class MainWindow : Window
 
     private void ShowActions()
     {
-        static Visibility When(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
         var (home, trash) = (Home, Home == Folder.Trash);
         PutBackButton.Visibility = When(trash);
         ReplyButton.Visibility = ReplyAllButton.Visibility = ForwardButton.Visibility = FlagButton.Visibility = DeleteButton.Visibility = When(!trash);
@@ -622,6 +628,7 @@ public partial class MainWindow : Window
     /// <summary>Asks for a name and makes the folder. Null when that didn't happen, or Domino hasn't listed it yet.</summary>
     private Folder? NewFolder()
     {
+        CloseMenu();
         Folder? made = null;
         new NewFolderWindow(this, async name =>
         {
@@ -635,6 +642,7 @@ public partial class MainWindow : Window
 
     private void OnSettings(object sender, RoutedEventArgs e)
     {
+        CloseMenu();
         var signature = _data.Signature;
         var window = new SettingsWindow(this, _data, _account)
         {

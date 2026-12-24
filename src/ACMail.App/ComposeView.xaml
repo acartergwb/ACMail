@@ -4,7 +4,7 @@
              xmlns:local="clr-namespace:ACMail.App" AllowDrop="True" Drop="OnDrop" PreviewKeyDown="OnKey">
   <Border x:Name="Frame">
     <DockPanel>
-      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,8,24,8">
+      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadPeople}">
         <StackPanel>
           <DockPanel x:Name="ToLine" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="OnLine">
             <TextBlock Text="To:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,8,8,0"/>
@@ -21,13 +21,13 @@
           </DockPanel>
         </StackPanel>
       </Border>
-      <Border x:Name="SubjectLine" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,6,24,6">
+      <Border x:Name="SubjectLine" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadSubject}">
         <DockPanel>
           <TextBlock Text="Subject:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
           <TextBox x:Name="SubjectBox" Style="{StaticResource Bare}" Height="38" FontSize="16" FontWeight="SemiBold" VerticalContentAlignment="Center" MaxLength="900" TextChanged="OnText" AutomationProperties.Name="Subject"/>
         </DockPanel>
       </Border>
-      <DockPanel DockPanel.Dock="Bottom" Margin="32,8,24,16">
+      <DockPanel DockPanel.Dock="Bottom" Margin="{DynamicResource PadSend}">
         <Button x:Name="SendButton" Click="OnSend" Style="{StaticResource Primary}" Height="38" Width="92" ToolTip="Ctrl+Enter" AutomationProperties.Name="Send">
           <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconSent}" Width="16" Height="16" Margin="0,0,8,0"/><TextBlock Text="Send"/></StackPanel>
         </Button>
@@ -37,7 +37,7 @@
         <Button x:Name="DiscardButton" DockPanel.Dock="Right" Click="OnDiscard" Style="{StaticResource IconOnly}" Width="38" Height="38" Foreground="{DynamicResource Second}" ToolTip="Discard" AutomationProperties.Name="Discard"><local:Icon Data="{StaticResource IconTrash}"/></Button>
         <TextBlock x:Name="Note" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
-      <ItemsControl x:Name="FileList" DockPanel.Dock="Bottom" Margin="32,0">
+      <ItemsControl x:Name="FileList" DockPanel.Dock="Bottom" Margin="{DynamicResource PadFiles}">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
@@ -47,7 +47,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBox x:Name="Body" Style="{StaticResource Bare}" Padding="30,14,16,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="{DynamicResource MessageSize}" TextChanged="OnText" AutomationProperties.Name="Message text"/>
+      <TextBox x:Name="Body" Style="{StaticResource Bare}" Padding="{DynamicResource PadBody}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="{DynamicResource MessageSize}" TextChanged="OnText" AutomationProperties.Name="Message text"/>
     </DockPanel>
   </Border>
 </UserControl>

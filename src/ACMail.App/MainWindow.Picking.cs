@@ -46,6 +46,27 @@ public partial class MainWindow
 
     private void OnClearPicked(object sender, RoutedEventArgs e) => Messages.UnselectAll();
 
+    /// <summary>From anywhere in the window. A box that is being typed in selects its own text before this is asked.</summary>
+    private void CanPickAll(object sender, CanExecuteRoutedEventArgs e)
+    {
+        e.CanExecute = ListPart.Visibility == Visibility.Visible && _compose == null && _rows.Count > 0;
+        e.ContinueRouting = !e.CanExecute;
+    }
+
+    private async void OnPickAll(object sender, ExecutedRoutedEventArgs e)
+    {
+        CloseMenu();
+        await PickAllAsync();
+    }
+
+    /// <summary>For the lists of folders and the search box, which keep the key to themselves. An empty box has no text to select.</summary>
+    private void OnPickAllKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.A || Keyboard.Modifiers != ModifierKeys.Control || (sender == SearchBox && SearchBox.Text != "")) return;
+        e.Handled = true;
+        ApplicationCommands.SelectAll.Execute(null, this);
+    }
+
     /// <summary>Everything in the list, not only the part that has been scrolled to.</summary>
     private async Task PickAllAsync()
     {

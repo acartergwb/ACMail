@@ -181,13 +181,10 @@
         <StackPanel DockPanel.Dock="Top" Margin="32,24,32,16">
           <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
           <DockPanel Margin="0,16,0,0">
-            <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource AccentBack}" VerticalAlignment="Top" Margin="0,0,12,0">
-              <TextBlock x:Name="ReadInitials" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
             <TextBlock x:Name="ReadDate" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
             <StackPanel>
-              <TextBlock TextTrimming="CharacterEllipsis"><Run x:Name="ReadFrom" FontWeight="SemiBold"/> <Run x:Name="ReadAddress" Foreground="{DynamicResource Second}"/></TextBlock>
-              <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="ReadFrom" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+              <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,2,0,0"/>
             </StackPanel>
           </DockPanel>
           <ItemsControl x:Name="Files" Margin="0,8,0,0">

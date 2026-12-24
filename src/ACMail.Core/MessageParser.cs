@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using HtmlAgilityPack;
 using MimeKit;
+using MimeKit.Utils;
 
 namespace ACMail.Core;
 
@@ -42,11 +43,47 @@ public static partial class MessageParser
             text = isHtml ? ToText(body) : body.Trim();
             attachments = NotesFile().Matches(body).Select(m => Uri.UnescapeDataString(m.Groups[1].Value)).Distinct().ToList();
         }
-        return new MessageContent(DisplayName(First(document, "INetFrom", "From")), First(document, "InetSendTo", "SendTo"), First(document, "InetCopyTo", "CopyTo"),
+        var from = Recipients(document, "INetFrom", "From");
+        return new MessageContent(DisplayName(First(document, "From", "INetFrom")), Recipients(document, "InetSendTo", "SendTo"), Recipients(document, "InetCopyTo", "CopyTo"),
             First(document, "$MessageID"), html, text, attachments, IsFlagged(document),
             // A person inside the company may be stored by Notes name only, which can't be replied to.
-            People(First(document, "INetFrom", "From")).FirstOrDefault() ?? "", First(document, "InetBlindCopyTo", "BlindCopyTo"));
+            People(from).FirstOrDefault() ?? "", Recipients(document, "InetBlindCopyTo", "BlindCopyTo"));
     }
+
+    /// <summary>
+    /// Domino keeps two lists side by side: internet addresses, and names as Notes knows them. A group
+    /// has no address of its own, so it is only in the second. Here they become one list of names with
+    /// addresses, where a name without one is written as an empty group: "All branches:;".
+    /// </summary>
+    private static string Recipients(JsonObject document, string addressField, string nameField)
+    {
+        var addresses = Values(document[addressField]);
+        var names = Values(document[nameField]);
+        if (names.Count == 0) names = addresses;
+        var paired = names.Count == addresses.Count;
+        var all = new InternetAddressList();
+        for (var i = 0; i < names.Count; i++)
+        {
+            var name = DisplayName(names[i]);
+            var mailbox = (paired ? Mailbox(addresses[i]) : null) ?? Mailbox(names[i]);
+            if (mailbox != null) all.Add(name.Contains('@') || !string.IsNullOrWhiteSpace(mailbox.Name) ? mailbox : new MailboxAddress(name, mailbox.Address));
+            // When the lists can't be matched up, a person's name would repeat an address added below.
+            else if (GroupName(names[i]) is var group && group.Any(char.IsLetterOrDigit) && (paired || !names[i].StartsWith("CN=", StringComparison.OrdinalIgnoreCase))) all.Add(new GroupAddress(group));
+        }
+        if (!paired) foreach (var extra in addresses.Select(Mailbox).OfType<MailboxAddress>()) if (all.Mailboxes.All(m => !m.Address.Equals(extra.Address, StringComparison.OrdinalIgnoreCase))) all.Add(extra);
+        // Group names are quoted here, since MimeKit leaves them bare and "(West)" or a comma would then be lost.
+        return string.Join(", ", all.Select(a => a is GroupAddress ? MimeUtils.Quote(a.Name ?? "") + ":;" : a.ToString()));
+
+        static List<string> Values(JsonNode? field) => (field is JsonArray many ? many.Select(DominoClient.Text) : [DominoClient.Text(field)]).Where(v => v != "").ToList();
+        static MailboxAddress? Mailbox(string text) => OutgoingMail.Address(text) is { } good ? MailboxAddress.Parse(good) : null;
+    }
+
+    /// <summary>"All branches@COMPANY" without its Notes domain. A slash is part of a group's name, as in "A/P team", unless this is a person's full Notes name.</summary>
+    private static string GroupName(string name) => name.StartsWith("CN=", StringComparison.OrdinalIgnoreCase) ? DisplayName(name) : WithoutDomain(name.Trim()) is ['"', .. var inside, '"'] ? inside : WithoutDomain(name.Trim());
+
+    /// <summary>Everyone in a list, as names to show. The address is empty for a group, and the name for someone known by address only.</summary>
+    public static IReadOnlyList<Person> Names(string list) => InternetAddressList.TryParse(list, out var all)
+        ? all.Select(a => a is MailboxAddress m ? new Person(m.Name ?? "", m.Address.ToLowerInvariant()) : new Person(a.Name ?? "", "")).Where(p => p.Name != "" || p.Address != "").ToList() : [];
 
     /// <summary>Null when there is nothing to read: Domino answers with no bytes for some mail.</summary>
     public static MessageContent? FromMime(byte[] raw)
@@ -63,10 +100,14 @@ public static partial class MessageParser
         name = name.Trim();
         if (name.Contains('<') && InternetAddressList.TryParse(name, out var list) && list.FirstOrDefault() is { } first)
             return string.IsNullOrWhiteSpace(first.Name) ? (first as MailboxAddress)?.Address ?? name : first.Name;
+        // "Dana Ruiz/Company@COMPANY" ends in a Notes domain, which has no dot. It isn't an address.
+        name = WithoutDomain(name);
         if (name.Contains('@') || !name.Contains('/')) return name.Trim('"');
         var common = name.Split('/')[0];
         return (common.StartsWith("CN=", StringComparison.OrdinalIgnoreCase) ? common[3..] : common).Replace('_', ' ').Trim();
     }
+
+    private static string WithoutDomain(string name) => name.LastIndexOf('@') is > 0 and var at && !name[at..].Contains('.') ? name[..at] : name;
 
     /// <summary>The addresses mail can be sent to in a list such as "Dana Ruiz &lt;dana@company.example&gt;, lee@company.example".</summary>
     public static IReadOnlyList<string> People(string list) =>

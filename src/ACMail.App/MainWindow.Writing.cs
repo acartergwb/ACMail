@@ -46,9 +46,17 @@ public partial class MainWindow
         if (_open is not { } message || _shown is not { } content) return;
         await CloseComposeAsync();
         var reply = OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature);
+        reply = reply with { To = Named(reply.To), Cc = Named(reply.Cc) };
         StartCompose(reply, true);
         if (reply.To.Count == 0) _compose!.Warn($"Domino has no email address for {message.Sender}, so add it yourself.");
+        else if (all && WithoutAddress(content.To, content.Cc) is { Length: > 0 } missing) _compose!.Warn($"Not on this reply, because Domino gives no email address for them: {missing}");
     }
+
+    private IReadOnlyList<string> Named(IReadOnlyList<string> people) =>
+        WithNames(people.SelectMany(MessageParser.Names).ToList()).Select(p => p.Name == p.Address ? p.Address : OutgoingMail.Address($"\"{p.Name.Replace("\"", "")}\" <{p.Address}>") ?? p.Address).ToList();
+
+    /// <summary>Groups, and people saved by Notes name only. They must not drop off without a word.</summary>
+    private static string WithoutAddress(params string[] lists) => string.Join(", ", lists.SelectMany(MessageParser.Names).Where(p => p.Address == "").Select(p => p.Name));
 
     private async Task ForwardAsync()
     {
@@ -76,9 +84,7 @@ public partial class MainWindow
             {
                 var draft = OutgoingMail.FromDraft(message.Subject, content, files);
                 StartCompose(draft, false, 0, message.Unid);
-                // Notes can save people by name only. They must not drop off without a word.
-                var lost = new[] { (content.To, draft.To), (content.Cc, draft.Cc), (content.Bcc, draft.Bcc) }.Where(p => p.Item1 != "" && p.Item2.Count == 0).Select(p => p.Item1).ToList();
-                if (lost.Count > 0) _compose!.Warn("Notes saved these people by name only, so add them again: " + string.Join(", ", lost));
+                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("Notes saved these by name only, so add them again: " + lost);
             }
         }
         catch (OperationCanceledException) { }

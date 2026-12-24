@@ -69,7 +69,6 @@
             <StackPanel x:Name="AccountPart">
               <Border Style="{StaticResource Section}">
                 <DockPanel>
-                  <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource AccentBack}" Margin="0,0,14,0"><TextBlock x:Name="Initials" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
                   <StackPanel VerticalAlignment="Center"><TextBlock x:Name="WhoName" FontWeight="SemiBold"/><TextBlock x:Name="WhoAddress" Style="{StaticResource Quiet}"/></StackPanel>
                 </DockPanel>
               </Border>

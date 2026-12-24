@@ -52,9 +52,14 @@ internal sealed class FakeDomino : HttpMessageHandler
         if (request.Headers.Authorization?.Parameter != Token) return new(HttpStatusCode.Unauthorized);
         if (path == "/api/v1/query")
         {
+            if (((string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["query"]!).Contains("Group"))
+                return Json(new JsonArray(
+                    new JsonObject { ["ListName"] = "Everyone", ["Members"] = new JsonArray("CN=Dana Ruiz/O=Company", "CN=Pat Moss/O=Sister Co@SISTER", "private@home.example") },
+                    new JsonObject { ["ListName"] = "All Branches", ["InternetAddress"] = "branches@company.example ", ["Members"] = new JsonArray("pmoss@sisterco.example", "help@sisterco.example", "dana@company.example", "") },
+                    new JsonObject { ["Members"] = "nameless" }));
             DirectoryReads++;
             return Json(new JsonArray(
-                new JsonObject { ["FirstName"] = "Dana", ["LastName"] = "Ruiz", ["FullName"] = new JsonArray("CN=Dana Ruiz/O=Company", "dr"), ["ShortName"] = new JsonArray("DRUIZ"), ["InternetAddress"] = "Dana@company.example" },
+                new JsonObject { ["FirstName"] = "Dana", ["LastName"] = "Ruiz", ["FullName"] = new JsonArray("CN=Dana Q Ruiz/O=Company", "dr"), ["ShortName"] = new JsonArray("DRUIZ"), ["InternetAddress"] = "Dana@company.example" },
                 new JsonObject { ["FullName"] = "CN=Front Desk/O=Company", ["ShortName"] = "KIOSK", ["InternetAddress"] = "desk@company.example" },
                 new JsonObject { ["FirstName"] = "No", ["LastName"] = "Address", ["InternetAddress"] = "" }));
         }

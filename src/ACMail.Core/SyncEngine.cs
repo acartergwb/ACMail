@@ -122,13 +122,13 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     private async Task FetchDirectoryAsync(CancellationToken ct)
     {
         if (long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
-        IReadOnlyList<Person>? people;
+        AddressBook? book;
         // Mail matters more. This is tried again at the next full check.
-        try { people = await domino.PeopleAsync(ct); }
+        try { book = await domino.PeopleAsync(ct); }
         catch (DominoException e) { log($"directory: {e.Problem}"); return; }
-        if (people is { Count: > 0 }) store.SaveDirectory(people);
+        if (book is { Listed.Count: > 0 }) store.SaveDirectory(book);
         store.SetFact(DirectoryAsked, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
-        log(people == null ? "directory: not available" : $"directory: {people.Count} people");
+        log(book == null ? "directory: not available" : $"directory: {book.Listed.Count} people and groups, {book.FromGroups.Count} more from groups, {book.FromGroups.Count(p => !p.Name.Contains('@'))} of them with a name");
     }
 
     private async Task FetchFoldersAsync(CancellationToken ct)

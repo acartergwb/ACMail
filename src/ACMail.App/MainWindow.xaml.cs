@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -98,7 +99,7 @@ public partial class MainWindow : Window
         App.ColorsChanged += ShowPage;
         App.UpdateIsReady += ShowUpdate;
         App.PreferencesChanged += OnPreferences;
-        ShowUpdate();
+        SourceInitialized += (_, _) => ShowUpdate();
         Closing += OnClosing;
         Closed += async (_, _) =>
         {
@@ -151,11 +152,16 @@ public partial class MainWindow : Window
         catch (Exception) { }
     }
 
-    private void ShowUpdate() => UpdateButton.Visibility = App.UpdateReady != null ? Visibility.Visible : Visibility.Collapsed;
+    private TitleButton? _update;
 
-    private void OnUpdate(object sender, RoutedEventArgs e)
+    private void ShowUpdate()
     {
-        UpdateButton.IsEnabled = false;
+        // Needs a window that has been on screen. One that starts hidden gets it when it is opened.
+        if (App.UpdateReady is { } version && _update == null && new WindowInteropHelper(this).Handle != 0) _update = new TitleButton(this, "Restart to update", $"Version {version} is ready", Update);
+    }
+
+    private void Update()
+    {
         // Closing sends or saves anything unfinished first. The new version starts once this one has gone.
         (App.AfterUpdate, App.Quitting) = (AfterUpdate.Open, true);
         Close();
@@ -212,16 +218,17 @@ public partial class MainWindow : Window
     private async Task ReloadAsync()
     {
         var load = ++_loads;
-        var (typed, wanted, folder, lastLook) = (SearchBox.Text, _wanted, _folder, _lastLook);
+        var (typed, wanted, folder, lastLook, filter, open) = (SearchBox.Text, _wanted, _folder, _lastLook, _filter, _open?.Unid);
         var searching = !string.IsNullOrWhiteSpace(typed);
         var (inUse, seen) = (App.InUse, _seen);
         var onTheWay = _onTheWay.ToHashSet();
         var (rows, folders, own, fresh) = await Task.Run(() =>
         {
-            var found = searching ? _store.Search(typed, 0, wanted).Select(m => new MailRow(m, null)).ToList()
-                : MailRow.Group(_store.List(folder, 0, wanted), folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
+            var listed = searching ? _store.Search(typed, 0, wanted, filter, open) : _store.List(folder, 0, wanted, filter, open);
+            var found = searching || filter.Sort != MailSort.Newest ? listed.Select(m => new MailRow(m, null)).ToList()
+                : MailRow.Group(listed, folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
             var waiting = _store.Drafts().Where(d => !onTheWay.Contains(d.Id)).ToList();
-            if (folder == Folder.Drafts && !searching)
+            if (folder == Folder.Drafts && !searching && !filter.HidesSome)
                 // Drafts Domino doesn't have yet come first, in place of any older copy of them.
                 found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
             string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
@@ -235,6 +242,7 @@ public partial class MainWindow : Window
         if (load != _loads) return;
         ShowCount(fresh);
         ShowFolderName();
+        ShowFilter();
         _filling = true;
         Fill(_folderRows, folders, r => r.Folder.Id);
         Fill(_ownRows, own, r => r.Folder.Id);
@@ -264,6 +272,7 @@ public partial class MainWindow : Window
     }
 
     private void ShowListNote() => ListNote.Text = _rows.Count > 0 ? ""
+        : _filter.HidesSome ? _fetchingList ? "Getting this folder." : "No mail matches this filter."
         : !string.IsNullOrWhiteSpace(SearchBox.Text) ? "No mail matches. Try fewer words, or part of a name."
         : _folder != Folder.Inbox ? _fetchingList ? "Getting this folder." : $"Nothing in {_folder.Name}."
         : _synced ? "Your inbox is empty. New mail shows up here by itself." : "Getting your mail.";
@@ -272,6 +281,8 @@ public partial class MainWindow : Window
     {
         if (_filling || ((ListBox)sender).SelectedItem is not FolderRow row) return;
         _folder = row.Folder;
+        // The order stays. A filter left on would make the next folder look empty.
+        _filter = new(Sort: _filter.Sort);
         CloseMessage();
         await CloseComposeAsync();
         _wanted = PageSize;
@@ -287,9 +298,11 @@ public partial class MainWindow : Window
     {
         if (_fetchingList) return;
         var folder = _folder;
+        // Part of a list can't be filtered or sorted.
+        var count = _filter == MailFilter.None ? PageSize : WholeList;
         _fetchingList = true;
         ShowListNote();
-        try { if (!await Task.Run(() => _sync.FetchListAsync(folder, skip, PageSize, _closing.Token))) _wholeLists.Add(folder.Id); }
+        try { if (!await Task.Run(() => _sync.FetchListAsync(folder, skip, count, _closing.Token))) _wholeLists.Add(folder.Id); }
         catch (OperationCanceledException) { return; }
         catch (DominoException e) { Show(new SyncStatus(SyncState.Offline, e.Message)); }
         finally { _fetchingList = false; }
@@ -350,7 +363,7 @@ public partial class MainWindow : Window
     public async void OpenAlerted()
     {
         var unid = _alerted;
-        _folder = Folder.Inbox;
+        (_folder, _filter) = (Folder.Inbox, MailFilter.None);
         _wanted = PageSize;
         if (SearchBox.Text != "") SearchBox.Text = "";
         await ReloadAsync();
@@ -385,7 +398,6 @@ public partial class MainWindow : Window
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
         (_open, _shown, _pictures) = (message, null, Chosen.AlwaysShowPictures);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
-        ReadInitials.Text = Initials(message.Sender);
         ShowSender(new Person(message.Sender, ""));
         ReadDate.Text = When(message.Date.LocalDateTime);
         ReadTo.Inlines.Clear();
@@ -436,13 +448,6 @@ public partial class MainWindow : Window
         return name;
     }
 
-    /// <summary>The first letters of the first and last name.</summary>
-    internal static string Initials(string sender)
-    {
-        var names = (sender.StartsWith("To ", StringComparison.Ordinal) ? sender[3..] : sender).Split(',')[0].Split(' ').Where(n => n != "" && char.IsLetterOrDigit(n[0])).ToList();
-        return (names.Count == 0 ? "" : names.Count == 1 ? names[0][..1] : names[0][..1] + names[^1][..1]).ToUpperInvariant();
-    }
-
     private static string About(Person person) => person.Address == "" ? person.Name + "\nNo email address on this message" : person.Name == person.Address ? person.Address : person.Name + "\n" + person.Address;
 
     /// <summary>Fills in names for people known only by address.</summary>
@@ -471,6 +476,8 @@ public partial class MainWindow : Window
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;
+        var stored = content;
+        content = await Task.Run(() => _store.WithAddresses(stored));
         var (to, cc, bcc) = await Task.Run(() => (WithNames(MessageParser.Names(content.To)), WithNames(MessageParser.Names(content.Cc)), WithNames(MessageParser.Names(content.Bcc))));
         if (unid != _open?.Unid) return;
         _shown = content;
@@ -481,7 +488,7 @@ public partial class MainWindow : Window
         AddPeople("Bcc:", bcc);
         Files.ItemsSource = content.Attachments;
         ShowPage();
-        if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, content);
+        if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, stored);
     }
 
     /// <summary>Only for messages someone opens, and once each. The text is already on show, so a failure costs only the pictures.</summary>
@@ -491,8 +498,8 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) { return; }
         catch (DominoException e) { _data.Log($"pictures not fetched: {e.Problem}"); return; }
         await Task.Run(() => _store.SaveContent(unid, content));
-        if (unid != _open?.Unid) return;
-        _shown = content;
+        if (unid != _open?.Unid || _shown == null) return;
+        _shown = _shown with { Html = content.Html };
         ShowPage();
     }
 
@@ -650,6 +657,7 @@ public partial class MainWindow : Window
             UpdatePassword = UpdatePasswordAsync, FreshCopy = StartOver
         };
         window.ShowDialog();
+        if (window.UpdateWanted) { Update(); return; }
         if (_data.Signature != signature && (Chosen.SignReplies || !_isReply)) _compose?.ReplaceSignature(signature, _data.Signature);
         if (_compose != null) _compose.CheckSpelling = Chosen.CheckSpelling;
         if (window.SignOutWanted) SignOut();

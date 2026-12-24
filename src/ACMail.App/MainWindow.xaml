@@ -18,6 +18,7 @@
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
               <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+              <Trigger Property="Tag" Value="menu"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -88,7 +89,7 @@
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <Grid>
-        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
+        <ListBox x:Name="OwnFolders" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnFolderMenu" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
       </Grid>

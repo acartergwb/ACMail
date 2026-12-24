@@ -209,6 +209,9 @@ To try an install or update without touching the real app, build with another `A
 - Ctrl, Shift and Ctrl+A pick several messages, and a bar over the list acts on all of them.
   Domino is sent up to 100 at a time. If one part fails, only the messages Domino hasn't
   changed are put back. Undo touches only what changed. Deleting several asks first.
+- Deleting a folder first moves all of its mail, by Domino's list, to the inbox. Domino would
+  leave it in no folder, where ACMail never shows it. If any of it can't be moved, or the folder
+  has folders inside it, the folder stays.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the
   list until the message itself is downloaded.

@@ -247,6 +247,60 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_is_renamed()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(new Folder("F1", "Printers"), await _sync.RenameFolderAsync(SyncEngine.Folders(_store).Single(), "Printers", Ct));
+        Assert.Equal(["Printers"], SyncEngine.Folders(_store).Select(f => f.Name));
+        _domino.RefusesFolders = true;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.RenameFolderAsync(SyncEngine.Folders(_store).Single(), "Scanners", Ct));
+        Assert.Equal(["Printers"], SyncEngine.Folders(_store).Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task Deleting_a_folder_moves_all_its_mail_to_the_inbox_first()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        // Only some of it has ever been seen on this computer.
+        var moved = Fill(150);
+        await _sync.FetchListAsync(SyncEngine.Folders(_store).Single(), 0, 20, Ct);
+        await _sync.DeleteFolderAsync(SyncEngine.Folders(_store).Single(), Ct);
+        Assert.Equal((0, 270, 270), (_domino.LeftBehind, _domino.Inbox.Count, _store.Count(Folder.Inbox)));
+        Assert.All(moved, u => Assert.Equal([Folder.Inbox.Id], _store.FoldersOf(u)));
+        Assert.Empty(SyncEngine.Folders(_store));
+    }
+
+    [Fact]
+    public async Task A_folder_whose_mail_cannot_be_moved_is_kept()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var mail = Fill(150);
+        var asked = 0;
+        _domino.Before = r => r.Method == HttpMethod.Patch && ++asked == 2 ? new(HttpStatusCode.InternalServerError) : null;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteFolderAsync(SyncEngine.Folders(_store).Single(), Ct));
+        Assert.Null(_domino.LeftBehind);
+        Assert.Equal((50, 220, 220), (_domino.Projects.Count, _domino.Inbox.Count, _store.Count(Folder.Inbox)));
+        Assert.Single(SyncEngine.Folders(_store));
+        Assert.Equal(150, mail.Count);
+    }
+
+    [Fact]
+    public async Task A_folder_with_folders_inside_it_is_kept()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _domino.NewFolders.Add("Projects\\Old");
+        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteFolderAsync(SyncEngine.Folders(_store).Single(), Ct));
+        Assert.Null(_domino.LeftBehind);
+    }
+
+    private List<string> Fill(int count)
+    {
+        var mail = Enumerable.Range(0, count).Select(i => new FakeDomino.Mail(0) { Unid = (500000 + i).ToString("X32") }).ToList();
+        _domino.Projects.AddRange(mail);
+        return mail.Select(m => m.Unid).ToList();
+    }
+
+    [Fact]
     public async Task A_refused_folder_is_an_error_and_changes_nothing()
     {
         await _sync.SyncOnceAsync(Ct);

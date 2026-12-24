@@ -142,6 +142,21 @@ public sealed class DominoClient : IDisposable
     public Task CreateFolderAsync(string name, CancellationToken ct = default) =>
         SendAsync(HttpMethod.Post, Pim + "label", "application/json", ct, () => JsonBody(new JsonObject { ["DisplayName"] = name }));
 
+    public Task RenameFolderAsync(Folder folder, string name, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Put, LabelPath(folder), "application/json", ct, () => JsonBody(new JsonObject { ["labelRenameTo"] = name }));
+
+    /// <summary>Deletes only the folder. Mail still in it stays in the mailbox but is in no folder, so empty it first.</summary>
+    public Task DeleteFolderAsync(Folder folder, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Delete, LabelPath(folder) + "?documentdeletion=NONE", "application/json", ct);
+
+    private static string LabelPath(Folder folder) => $"{Pim}label/{Uri.EscapeDataString(folder.Id)}";
+
+    public async Task<bool> HasFoldersInsideAsync(Folder folder, CancellationToken ct = default)
+    {
+        var labels = (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>().ToList();
+        return labels.FirstOrDefault(l => Text(l["FolderId"]) == folder.Id) is { } one && labels.Any(l => Text(l["View"]).StartsWith(Text(one["View"]) + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>How many messages one request may change.</summary>
     public const int MostAtOnce = 100;
 

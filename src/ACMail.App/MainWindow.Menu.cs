@@ -53,7 +53,7 @@ public partial class MainWindow
         [
             Choice("Rename", "Write", "", () => RenameFolderAsync(folder)),
             new Separator(),
-            Choice("Delete", "Trash", "", () => DeleteFolderAsync(folder))
+            DeleteChoice("", () => DeleteFolderAsync(folder))
         ], e);
     }
 
@@ -100,7 +100,7 @@ public partial class MainWindow
         if (home == Folder.Drafts)
         {
             List<object> draft = [Choice("Open", "Drafts", "", () => { Messages.SelectedItem = RowFor(message); return Task.CompletedTask; })];
-            if (!IsLocal(message)) draft.AddRange([new Separator(), Choice("Delete", "Trash", "", () => DeleteAsync([message]))]);
+            if (!IsLocal(message)) draft.AddRange([new Separator(), DeleteChoice("", () => DeleteAsync([message]))]);
             return draft;
         }
         if (home == Folder.Trash) return ForMany([message], home);
@@ -130,7 +130,7 @@ public partial class MainWindow
             items.Add(places);
         }
         items.Add(new Separator());
-        items.Add(Choice("Delete", "Trash", "Del", () => open ? DeleteAsync() : DeleteAsync(messages)));
+        items.Add(DeleteChoice("Del", () => open ? DeleteAsync() : DeleteAsync(messages)));
         return items;
     }
 
@@ -138,6 +138,15 @@ public partial class MainWindow
     {
         var item = Item(name, icon == "" ? null : icon, async () => await chosen());
         item.InputGestureText = key;
+        return item;
+    }
+
+    private static MenuItem DeleteChoice(string key, Func<Task> chosen)
+    {
+        var item = Choice("Delete", "Trash", key, chosen);
+        // On the parts, since the menu's own look sets the color of the item.
+        ((TextBlock)item.Header).SetResourceReference(TextBlock.ForegroundProperty, "Bad");
+        ((FrameworkElement)item.Icon).SetResourceReference(ForegroundProperty, "Bad");
         return item;
     }
 

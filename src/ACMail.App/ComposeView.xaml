@@ -34,7 +34,7 @@
         <Button Click="OnAttach" Style="{StaticResource Flat}" Height="38" Margin="8,0,0,0" AutomationProperties.Name="Attach">
           <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconClip}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Attach"/></StackPanel>
         </Button>
-        <Button x:Name="DiscardButton" DockPanel.Dock="Right" Click="OnDiscard" Style="{StaticResource IconOnly}" Width="38" Height="38" Foreground="{DynamicResource Second}" ToolTip="Discard" AutomationProperties.Name="Discard"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+        <Button x:Name="DiscardButton" DockPanel.Dock="Right" Click="OnDiscard" Style="{StaticResource IconOnly}" Width="38" Height="38" Foreground="{DynamicResource Bad}" ToolTip="Discard" AutomationProperties.Name="Discard"><local:Icon Data="{StaticResource IconTrash}"/></Button>
         <TextBlock x:Name="Note" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <ItemsControl x:Name="FileList" DockPanel.Dock="Bottom" Margin="{DynamicResource PadFiles}">

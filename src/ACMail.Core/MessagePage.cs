@@ -37,12 +37,14 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         return new MessagePage(html, policy, !showPictures && OnlinePicture().IsMatch(content.Html));
     }
 
-    /// <summary>A message's HTML made safe to send on inside another one, without its own styles or embedded pictures.</summary>
+    /// <summary>A message's HTML made safe to send on inside another one, without its own styles.</summary>
     public static string ForQuoting(string html, string text)
     {
         if (html == "" || Clean(html) is not var (_, body)) return "<div>" + WebUtility.HtmlEncode(text).Replace("\n", "<br>\r\n") + "</div>";
-        return EmbeddedPicture().Replace(body, "");
+        return body;
     }
+
+    public static string WithoutPictures(string html) => EmbeddedPicture().Replace(html, "");
 
     private static (string Styles, string Body)? Clean(string html)
     {
@@ -52,18 +54,42 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         catch (Exception) { return null; }
         foreach (var node in document.DocumentNode.Descendants().Where(n => n.Name is "script" or "iframe" or "frame" or "frameset" or "object" or "embed" or "applet" or "link" or "meta" or "base" or "title"
                 or "video" or "audio" or "button" or "input" or "select" or "textarea" || n.NodeType == HtmlNodeType.Comment
+                // A picture on Domino's own website, such as an invisible spacer. It would show as broken.
+                || (n.Name == "img" && n.GetAttributeValue("src", "") is ['/', not '/', ..])
                 // The label of a Notes attachment. Files are listed above the message.
                 || (n.Name == "a" && n.GetAttributeValue("href", "").Contains("/$FILE/", StringComparison.OrdinalIgnoreCase))).ToList())
             node.Remove();
         foreach (var node in document.DocumentNode.Descendants().Where(n => n.HasAttributes))
             foreach (var attribute in node.Attributes.Where(a => a.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || a.Name is "ping" or "srcdoc").ToList())
                 attribute.Remove();
+        // A bordered table with nothing in it is an empty box on the page. Notes puts them around things that
+        // were taken out above. The innermost come first, since one may be all that another holds.
+        foreach (var table in document.DocumentNode.Descendants("table").Reverse().ToList())
+            if (HasBorder(table) && !table.Descendants("img").Any(i => !IsSpacer(i)) && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
         var styles = document.DocumentNode.Descendants("style").ToList();
         var css = string.Concat(styles.Select(s => s.OuterHtml));
         foreach (var style in styles) style.Remove();
         var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
         return (css, body.InnerHtml);
     }
+
+    /// <summary>A picture of a pixel or two, which Notes and newsletters use as invisible padding.</summary>
+    private static bool IsSpacer(HtmlNode image)
+    {
+        if (image.GetAttributeValue("width", int.MaxValue) <= 2 && image.GetAttributeValue("height", int.MaxValue) <= 2) return true;
+        var address = image.GetAttributeValue("src", "");
+        var start = address.IndexOf(";base64,", StringComparison.Ordinal) + 8;
+        var head = new byte[24];
+        if (!address.StartsWith("data:image/", StringComparison.Ordinal) || start < 8 || address.Length < start + 16
+            || !Convert.TryFromBase64String(address.Substring(start, Math.Min(32, (address.Length - start) / 4 * 4)), head, out var size)) return false;
+        // Where each format keeps its width and height.
+        var (width, height) = head[0] == 'G' && size >= 10 ? (head[6] | head[7] << 8, head[8] | head[9] << 8)
+            : head[1] == 'P' && size >= 24 ? (head[18] << 8 | head[19], head[22] << 8 | head[23]) : (int.MaxValue, int.MaxValue);
+        return width <= 2 && height <= 2;
+    }
+
+    private static bool HasBorder(HtmlNode table) =>
+        table.GetAttributeValue("border", "0").Trim() is not ("" or "0") || table.DescendantsAndSelf().Any(n => n.GetAttributeValue("style", "").Contains("border", StringComparison.OrdinalIgnoreCase));
 
     private static string PlainText(string text)
     {

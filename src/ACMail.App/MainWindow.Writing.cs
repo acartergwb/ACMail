@@ -9,20 +9,18 @@ namespace ACMail.App;
 
 public partial class MainWindow
 {
-    private const int UndoSeconds = 10;
     private const string LocalId = "local:";
 
     private readonly Outbox _outbox;
-    private readonly DispatcherTimer _sendTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _sendTimer = new() { Interval = UndoFor };
     private ComposeView? _compose;
     /// <summary>Where the message being written is kept: its id here, and its id on Domino if it came from there.</summary>
     private long _draftId;
     private string? _draftUnid;
     private bool _isReply;
     private (Draft Draft, bool IsReply)? _toSend;
-    private int _secondsLeft;
     private Task _writing = Task.CompletedTask;
-    private bool _leaving, _sendFailed;
+    private bool _leaving, _closingDown, _sendFailed;
     /// <summary>Drafts being sent or saved right now. They aren't listed, so nobody can open one and send it twice.</summary>
     private readonly HashSet<long> _onTheWay = [];
 
@@ -50,7 +48,15 @@ public partial class MainWindow
         var reply = OutgoingMail.Reply(message, content, all, _account.Email, _data.Signature);
         StartCompose(reply, true);
         if (reply.To.Count == 0) _compose!.Warn($"Domino has no email address for {message.Sender}, so add it yourself.");
+        else if (all && WithoutAddress(content.To, content.Cc) is { Length: > 0 } missing) _compose!.Warn($"Not on this reply, because Domino gives no email address for them: {missing}");
     }
+
+    /// <summary>The same people, with names for those typed or stored by address only.</summary>
+    private IReadOnlyList<string> Named(IReadOnlyList<string> people) =>
+        WithNames(people.SelectMany(MessageParser.Names).ToList()).Select(p => p.Name == p.Address ? p.Address : OutgoingMail.Address($"\"{p.Name.Replace("\"", "")}\" <{p.Address}>") ?? p.Address).ToList();
+
+    /// <summary>Groups, and people saved by Notes name only. They must not drop off without a word.</summary>
+    private static string WithoutAddress(params string[] lists) => string.Join(", ", lists.SelectMany(MessageParser.Names).Where(p => p.Address == "").Select(p => p.Name));
 
     private async Task ForwardAsync()
     {
@@ -68,7 +74,8 @@ public partial class MainWindow
             if (_store.Drafts().FirstOrDefault(d => LocalId + d.Id == message.Unid) is { } local) StartCompose(local.Mail, false, local.Id, local.Unid);
             return;
         }
-        ReaderNote.Text = "Getting this draft.";
+        var usual = StartText.Text;
+        StartText.Text = "Getting this draft.";
         try
         {
             // Always read again: it may have been changed in Notes.
@@ -77,14 +84,12 @@ public partial class MainWindow
             {
                 var draft = OutgoingMail.FromDraft(message.Subject, content, files);
                 StartCompose(draft, false, 0, message.Unid);
-                // Notes can save people by name only. They must not drop off without a word.
-                var lost = new[] { (content.To, draft.To), (content.Cc, draft.Cc), (content.Bcc, draft.Bcc) }.Where(p => p.Item1 != "" && p.Item2.Count == 0).Select(p => p.Item1).ToList();
-                if (lost.Count > 0) _compose!.Warn("Notes saved these people by name only, so add them again: " + string.Join(", ", lost));
+                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("Notes saved these by name only, so add them again: " + lost);
             }
         }
         catch (OperationCanceledException) { }
         catch (DominoException e) { Show(new SyncStatus(SyncState.Offline, "The draft could not be opened. " + e.Message)); }
-        finally { ReaderNote.Text = "Pick a message to read it here."; }
+        finally { StartText.Text = usual; }
     }
 
     /// <summary>The files on a message. Null, with the reason on show, when one can't be fetched: going on without it would lose it quietly.</summary>
@@ -112,23 +117,22 @@ public partial class MainWindow
     private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
     {
         (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
-        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 6), MyDomain);
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, MyDomain);
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;
-        view.SignatureRequested += () => EditSignature(view);
         if (isReply && _open != null) { ReplySlot.Content = view; return; }
         Reader.Visibility = Visibility.Hidden;
-        ReaderNote.Visibility = Visibility.Hidden;
+        Start.Visibility = Visibility.Hidden;
         ComposeSlot.Content = view;
         ComposeSlot.Visibility = Visibility.Visible;
     }
 
-    private void EditSignature(ComposeView view)
+    private void EditSignature(ComposeView? view)
     {
         var window = new SignatureWindow(_data.Signature) { Owner = this };
         if (window.ShowDialog() != true) return;
-        view.ReplaceSignature(_data.Signature, window.Signature);
+        view?.ReplaceSignature(_data.Signature, window.Signature);
         _data.Signature = window.Signature;
     }
 
@@ -148,7 +152,7 @@ public partial class MainWindow
         _compose = null;
         ReplySlot.Content = ComposeSlot.Content = null;
         ComposeSlot.Visibility = Visibility.Collapsed;
-        (Reader.Visibility, ReaderNote.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        (Reader.Visibility, Start.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
     }
 
     /// <summary>Leaves the message being written. If anything was written, it goes to Drafts on Domino.</summary>
@@ -199,7 +203,7 @@ public partial class MainWindow
 
     // ---- sending
 
-    /// <summary>Closes the message and counts down. Nothing has left yet, so Undo is exact.</summary>
+    /// <summary>Says the message is sent, and holds it for as long as Undo is offered. Nothing has left until then, so Undo is exact.</summary>
     private async void Send()
     {
         if (_compose == null) return;
@@ -210,24 +214,9 @@ public partial class MainWindow
         if (_toSend != null) SendNow();
         _toSend = (draft, isReply);
         _onTheWay.Add(draft.Id);
-        _secondsLeft = UndoSeconds;
-        ShowCountdown();
+        ShowToast("Sent", UndoSendAsync);
         _sendTimer.Start();
         await ReloadAsync();
-    }
-
-    private void ShowCountdown()
-    {
-        ShowToast(_secondsLeft == 1 ? "Sending in 1 second" : $"Sending in {_secondsLeft} seconds", UndoSendAsync);
-        _toastTimer.Stop();
-    }
-
-    private void OnSendTick(object? sender, EventArgs e)
-    {
-        _secondsLeft--;
-        if (_secondsLeft <= 0) SendNow();
-        // Another toast, such as one for a delete, may have taken its place.
-        else if (_undo == UndoSendAsync) ShowCountdown();
     }
 
     private async Task UndoSendAsync()
@@ -246,8 +235,7 @@ public partial class MainWindow
         _sendTimer.Stop();
         if (_toSend is not var (draft, _)) return;
         _toSend = null;
-        ShowToast("Sending", null);
-        _toastTimer.Stop();
+        if (_undo == UndoSendAsync) HideToast();
         var before = _writing;
         _writing = SendAsync();
 
@@ -257,10 +245,11 @@ public partial class MainWindow
             var sent = await TryAsync(() => _outbox.SendAsync(draft, _closing.Token), "Your message is kept in Drafts.");
             _onTheWay.Remove(draft.Id);
             _sendFailed = !sent;
-            ShowToast(sent ? "Sent" : "Not sent. It's in Drafts.", null);
             if (sent && _folder == Folder.Sent) await RefreshAsync(Folder.Sent);
             if (draft.Unid != null) await RefreshAsync(Folder.Drafts);
             await ReloadAsync();
+            // It said "Sent", so this can't be a passing note. While closing, the question asked then covers it.
+            if (!sent && !_closingDown && !_closing.IsCancellationRequested) MessageBox.Show(this, $"Your message \"{draft.Mail.Subject}\" was not sent.\n\n{Status.Text}", "ACMail");
         }
     }
 
@@ -278,15 +267,27 @@ public partial class MainWindow
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (_closingDown && !_leaving) { e.Cancel = true; return; }
         if (_leaving || (_compose == null && _toSend == null && _writing.IsCompleted)) return;
-        // The window waits until a message on its way out has gone.
+        // Out of the way at once, but the app stays until a message on its way out has gone.
         e.Cancel = true;
-        IsEnabled = false;
+        (_closingDown, _sendFailed) = (true, false);
+        await Dispatcher.Yield();
+        Hide();
         await CloseComposeAsync();
-        _sendFailed = false;
         if (_toSend != null) SendNow();
         await _writing;
-        if (_sendFailed) MessageBox.Show(this, "Your message was not sent. " + Status.Text, "ACMail");
+        if (_sendFailed)
+        {
+            Show();
+            if (MessageBox.Show(this, $"You have a message that failed to send. If you close ACMail now, it won't be sent.\n\n{Status.Text}\n\nClose anyway?",
+                    "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                _closingDown = ((App)Application.Current).UpdateOnExit = false;
+                UpdateButton.IsEnabled = true;
+                return;
+            }
+        }
         _leaving = true;
         Close();
     }

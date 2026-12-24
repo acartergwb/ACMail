@@ -16,11 +16,11 @@ public partial class ComposeView : UserControl
     private readonly DispatcherTimer _pause = new() { Interval = TimeSpan.FromSeconds(2) };
     private bool _warnedNoSubject;
 
-    public event Action? SendRequested, DiscardRequested, SignatureRequested;
+    public event Action? SendRequested, DiscardRequested;
     /// <summary>Raised a moment after typing stops.</summary>
     public event Action? Paused;
 
-    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, string myDomain)
+    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, string myDomain)
     {
         InitializeComponent();
         _start = start;
@@ -28,6 +28,7 @@ public partial class ComposeView : UserControl
         foreach (var (box, people, name) in new[] { (To, start.To, "To"), (Cc, start.Cc, "Cc"), (Bcc, start.Bcc, "Bcc") })
         {
             box.Suggest = suggest;
+            box.Named = named;
             box.MyDomain = myDomain;
             box.SetName(name);
             box.Set(people);
@@ -37,13 +38,13 @@ public partial class ComposeView : UserControl
         Body.Text = start.Body;
         if (isReply)
         {
-            SubjectBox.Visibility = SubjectLabel.Visibility = Visibility.Collapsed;
-            Height = 380;
+            SubjectLine.Visibility = Visibility.Collapsed;
+            Height = 350;
+            Frame.SetResourceReference(Border.BackgroundProperty, "Surface");
             Frame.BorderThickness = new Thickness(0, 2, 0, 0);
             Frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
         }
         ShowMorePeople(start.Cc.Count + start.Bcc.Count > 0);
-        QuotedNote.Visibility = start.Quoted == "" ? Visibility.Collapsed : Visibility.Visible;
         ShowFiles();
         ShowNote();
         _pause.Tick += (_, _) => { _pause.Stop(); Paused?.Invoke(); };
@@ -81,7 +82,7 @@ public partial class ComposeView : UserControl
 
     public void Warn(string text) => Say(text, "Warn");
 
-    private void ShowNote() => Say(To.HasOutside || Cc.HasOutside || Bcc.HasOutside ? "This goes outside the company." : "", "Second");
+    private void ShowNote() => Say(To.HasOutside || Cc.HasOutside || Bcc.HasOutside ? "This goes outside the company." : _start.Quoted != "" ? "The original message is included below yours." : "", "Second");
 
     private void Say(string text, string color)
     {
@@ -91,8 +92,16 @@ public partial class ComposeView : UserControl
 
     private void ShowMorePeople(bool show)
     {
-        Cc.Visibility = CcLabel.Visibility = Bcc.Visibility = BccLabel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        CcLine.Visibility = BccLine.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         MorePeople.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>A click anywhere on a line of people goes to where the typing is.</summary>
+    private void OnLine(object sender, MouseButtonEventArgs e)
+    {
+        var line = (FrameworkElement)sender;
+        (line == ToLine ? To : line == CcLine ? Cc : Bcc).FocusTyping();
+        e.Handled = true;
     }
 
     private void OnMorePeople(object sender, RoutedEventArgs e) { ShowMorePeople(true); Cc.FocusTyping(); }
@@ -110,7 +119,6 @@ public partial class ComposeView : UserControl
     }
 
     private void OnDiscard(object sender, RoutedEventArgs e) => DiscardRequested?.Invoke();
-    private void OnSignature(object sender, RoutedEventArgs e) => SignatureRequested?.Invoke();
 
     private void OnKey(object sender, KeyEventArgs e)
     {

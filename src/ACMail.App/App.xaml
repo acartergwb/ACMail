@@ -1,8 +1,29 @@
 <Application x:Class="ACMail.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:ACMail.App"
              ThemeMode="System" ShutdownMode="OnExplicitShutdown">
   <Application.Resources>
+    <!-- Icons, drawn on a 24 by 24 grid. -->
+    <Geometry x:Key="IconPlus">M12 5v14M5 12h14</Geometry>
+    <Geometry x:Key="IconSearch">M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16 16l4.5 4.5</Geometry>
+    <Geometry x:Key="IconClose">M5 5l14 14M19 5L5 19</Geometry>
+    <Geometry x:Key="IconInbox">M4 13l2.4-7.2A1.2 1.2 0 0 1 7.5 5h9a1.2 1.2 0 0 1 1.1.8L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18zM4 13h4.5l1.2 2.5h4.6l1.2-2.5H20</Geometry>
+    <Geometry x:Key="IconFlagged">M6 21V4M6 4.5c4-2 7 2 12 0v9c-5 2-8-2-12 0</Geometry>
+    <Geometry x:Key="IconDrafts">M4 20l1-4.2L16.2 4.6a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.2 19z</Geometry>
+    <Geometry x:Key="IconSent">M20.5 3.5L3.5 10.2l6.8 3.5l3.5 6.8zM20.5 3.5L10.3 13.7</Geometry>
+    <Geometry x:Key="IconTrash">M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5</Geometry>
+    <Geometry x:Key="IconFolder">M3.5 7A1.5 1.5 0 0 1 5 5.5h4.2l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5V17.5a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17.5z</Geometry>
+    <Geometry x:Key="IconMove">M3.5 7A1.5 1.5 0 0 1 5 5.5h4.2l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5V17.5a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17.5zM8.5 13.5h6.5M12.5 11l2.5 2.5l-2.5 2.5</Geometry>
+    <Geometry x:Key="IconUnread">M13 5.5H5A1.5 1.5 0 0 0 3.5 7v10.5A1.5 1.5 0 0 0 5 19h14a1.5 1.5 0 0 0 1.5-1.5V11.5M4 7l8 6.5l3.2-2.6M19 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5</Geometry>
+    <Geometry x:Key="IconRead">M3.5 10L12 4.2L20.5 10V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18zM3.8 10.3L12 15.8L20.2 10.3</Geometry>
+    <Geometry x:Key="IconClip">M19.5 11.5l-7.7 7.7a4.6 4.6 0 0 1-6.5-6.5l8-8a3.1 3.1 0 0 1 4.4 4.4l-7.9 7.9a1.55 1.55 0 0 1-2.2-2.2l7.2-7.2</Geometry>
+    <Geometry x:Key="IconRefresh">M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15</Geometry>
+    <Geometry x:Key="IconWorking">M12 4.5a7.5 7.5 0 1 0 7.5 7.5</Geometry>
+    <Geometry x:Key="IconReply">M9.5 6L4 11.5L9.5 17M4.5 11.5H14a6 6 0 0 1 6 6v1</Geometry>
+    <Geometry x:Key="IconReplyAll">M12 6l-5.5 5.5L12 17M7 11.5h7.5a6 6 0 0 1 6 6v1M7.5 6L2 11.5L7.5 17</Geometry>
+    <Geometry x:Key="IconForward">M14.5 6L20 11.5L14.5 17M19.5 11.5H10a6 6 0 0 0-6 6v1</Geometry>
+    <Geometry x:Key="IconSettings">M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9M15.2 5.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6M8.8 14.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6</Geometry>
     <Style x:Key="Quiet" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource Second}"/>
       <Setter Property="FontSize" Value="13"/>
@@ -30,7 +51,7 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="6">
+            <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="8">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -39,6 +60,53 @@
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- A button with no box until it is pointed at. -->
+    <Style x:Key="Flat" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="10,0,12,0"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Back" Property="Opacity" Value=".5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="IconOnly" TargetType="Button" BasedOn="{StaticResource Flat}">
+      <Setter Property="Width" Value="36"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style x:Key="Outlined" TargetType="Button" BasedOn="{StaticResource Flat}">
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    </Style>
+    <!-- Like New connection on AC5250's start screen: quiet until it is pointed at. -->
+    <Style x:Key="StartButton" TargetType="Button" BasedOn="{StaticResource Outlined}">
+      <Setter Property="Foreground" Value="{DynamicResource Second}"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Accent}"/><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <!-- A text box with no box of its own, for lines and boxes drawn around it. -->
+    <Style x:Key="Bare" TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+      <Setter Property="SelectionBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Focusable="False"/></ControlTemplate></Setter.Value>
       </Setter>
     </Style>
   </Application.Resources>

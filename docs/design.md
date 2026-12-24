@@ -122,6 +122,9 @@ Versions of the API differ, so the app checks what a server supports instead of 
 | Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
 | Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
 | Unread | `GET /inbox?unread=true` | Works, no slower. Adds `@unread` to each row. The spec lists it only for `/messages`, but `/inbox` accepts it. Marking read and unread reads back correctly |
+| Make a folder | `POST /label` with `DisplayName` | Works, about 0.3 seconds. A name that is taken is refused |
+| Pictures in Notes mail | `GET /message/{unid}/mime` | Works. The normal call gives addresses on Domino's own website instead, so the pictures come from here, in the same order. Fetched when a message is first opened |
+| Company directory | sign in with `scope: "directory"`, then `POST /api/v1/query?dataSource=directory` with `Form = 'Person'` | Works where the server offers it: 0.3 seconds and 250 KB for a few hundred people. Fetched once a day. Otherwise people from mail on this computer are suggested |
 | Mail in a folder | `GET /messages/{labelid}` | Works, about 80 ms. The count matches the folder list |
 | Move | `PATCH /messages/{labelid}` with `move` | Works both ways, 120 to 175 ms. To move back to the inbox, use the inbox's own id from `GET /labels` |
 
@@ -200,6 +203,10 @@ To try an install or update without touching the real app, build with another `A
 3. Done: flag, move and delete, with undo for 10 seconds (Ctrl+Z). The Flagged list holds
    flags set here, and flags set in Notes on messages whose text has been downloaded.
 4. Done: writing. New messages, replies and forwards in plain text, with files, a signature,
-   drafts, name suggestions from mail on this computer, and 10 seconds to undo a send.
+   drafts, name suggestions from mail on this computer, and 10 seconds to undo a send. It says
+   "Sent" at once; the message leaves when Undo goes away, or when the app is closed.
    Later: bold, lists and other formatting.
 5. Done: logo, installer and updates.
+6. Done: a calmer window, with one color for everything around the mail list, count badges,
+   unread dots, red flags, a start screen and New folder.
+7. Done: a refresh button, pictures inside messages, and people from the company directory.

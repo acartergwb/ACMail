@@ -2,8 +2,13 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using ACMail.Core;
 using Microsoft.Web.WebView2.Core;
@@ -11,12 +16,16 @@ using Microsoft.Win32;
 
 namespace ACMail.App;
 
-public sealed record FolderRow(Folder Folder, string Count = "", string? Heading = null);
+public sealed record FolderRow(Folder Folder, string Count = "", bool IsOwn = false)
+{
+    // Looked up when drawn, since the lists are put together on another thread.
+    public Geometry Icon => (Geometry)Application.Current.FindResource("Icon" + (IsOwn ? "Folder" : Folder.Name));
+}
 
 /// <summary>The mail window. Lists and reading are here; writing is in MainWindow.Writing.cs.</summary>
 public partial class MainWindow : Window
 {
-    private const int PageSize = 200;
+    private const int PageSize = 200, NamesShown = 20;
     private const string LastLook = "last look";
     /// <summary>How long a message is open before it counts as read, so moving down the list doesn't mark everything.</summary>
     private static readonly TimeSpan ReadAfter = TimeSpan.FromSeconds(1);
@@ -32,7 +41,7 @@ public partial class MainWindow : Window
     private readonly MessageView _view;
     private readonly CancellationTokenSource _closing = new();
     private readonly ObservableCollection<MailRow> _rows = [];
-    private readonly ObservableCollection<FolderRow> _folderRows = [];
+    private readonly ObservableCollection<FolderRow> _folderRows = [], _ownRows = [];
     private readonly HashSet<string> _wholeLists = [];
 
     private Task _syncing = Task.CompletedTask;
@@ -55,11 +64,12 @@ public partial class MainWindow : Window
         _sync = new SyncEngine(domino, _store, data.Log);
         _view = new MessageView(Browser, data.BrowserFolder);
         _outbox = new Outbox(domino, _store, account.Email);
-        _sendTimer.Tick += OnSendTick;
+        _sendTimer.Tick += (_, _) => SendNow();
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;
 
         Messages.ItemsSource = _rows;
         Folders.ItemsSource = _folderRows;
+        OwnFolders.ItemsSource = _ownRows;
 
         _toastTimer.Tick += (_, _) => HideToast();
 
@@ -137,9 +147,28 @@ public partial class MainWindow : Window
         if (_closing.IsCancellationRequested) return;
         if (status.State == SyncState.NeedsSignIn) { _leaving = true; ((App)Application.Current).ShowSetup(_account, status.Text); return; }
         _synced |= status.State == SyncState.UpToDate;
+        ShowWorking(status.State == SyncState.Working);
         Status.Text = status.Text;
         Status.SetResourceReference(ForegroundProperty, status.State == SyncState.Offline ? "Warn" : "Second");
         ShowListNote();
+    }
+
+    private void ShowWorking(bool working)
+    {
+        if (working == !RefreshButton.IsEnabled) return;
+        RefreshButton.IsEnabled = !working;
+        RefreshIcon.Data = (Geometry)FindResource(working ? "IconWorking" : "IconRefresh");
+        // Windows has a setting for people who don't want things moving.
+        var turning = working && SystemParameters.ClientAreaAnimation ? new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = RepeatBehavior.Forever } : null;
+        RefreshIcon.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, turning);
+    }
+
+    private async void OnRefresh(object sender, RoutedEventArgs e)
+    {
+        if (!RefreshButton.IsEnabled) return;
+        _sync.Refresh();
+        // The inbox and drafts are part of every full check. Another list on show is fetched here.
+        if (IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
     }
 
     // ---- lists
@@ -151,7 +180,7 @@ public partial class MainWindow : Window
         var (typed, wanted, folder, lastLook) = (SearchBox.Text, _wanted, _folder, _lastLook);
         var searching = !string.IsNullOrWhiteSpace(typed);
         var onTheWay = _onTheWay.ToHashSet();
-        var (rows, folders) = await Task.Run(() =>
+        var (rows, folders, own) = await Task.Run(() =>
         {
             var found = searching ? _store.Search(typed, 0, wanted).Select(m => new MailRow(m, null)).ToList()
                 : MailRow.Group(_store.List(folder, 0, wanted), folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
@@ -160,17 +189,22 @@ public partial class MainWindow : Window
                 // Drafts Domino doesn't have yet come first, in place of any older copy of them.
                 found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
             string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
-            FolderRow[] all =
+            List<FolderRow> all =
             [
-                new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged),
+                new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged, Count(_store.FlaggedCount())),
                 new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
             ];
-            return (found, all.Concat(SyncEngine.Folders(_store).Select((f, i) => new FolderRow(f, "", i == 0 ? "Your folders" : null))).ToList());
+            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, IsOwn: true)).ToList());
         });
         if (load != _loads) return;
         _filling = true;
         Fill(_folderRows, folders, r => r.Folder.Id);
+        Fill(_ownRows, own, r => r.Folder.Id);
         Folders.SelectedItem = searching ? null : _folderRows.FirstOrDefault(r => r.Folder == _folder);
+        OwnFolders.SelectedItem = searching ? null : _ownRows.FirstOrDefault(r => r.Folder == _folder);
+        NoFolders.Visibility = _synced && own.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchNote.Visibility = searching && rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchNote.Text = rows.Count == wanted ? $"The newest {wanted} matches" : rows.Count == 1 ? "1 message" : $"{rows.Count} messages";
         Fill(_rows, rows, r => r.Message.Unid);
         Messages.SelectedItem = _rows.FirstOrDefault(r => r.Message.Unid == _open?.Unid);
         _filling = false;
@@ -194,11 +228,11 @@ public partial class MainWindow : Window
     private void ShowListNote() => ListNote.Text = _rows.Count > 0 ? ""
         : !string.IsNullOrWhiteSpace(SearchBox.Text) ? "No mail matches. Try fewer words, or part of a name."
         : _folder != Folder.Inbox ? _fetchingList ? "Getting this folder." : $"Nothing in {_folder.Name}."
-        : _synced ? "Your inbox is empty." : "Getting your mail.";
+        : _synced ? "Your inbox is empty. New mail shows up here by itself." : "Getting your mail.";
 
     private async void OnFolder(object sender, SelectionChangedEventArgs e)
     {
-        if (_filling || Folders.SelectedItem is not FolderRow row) return;
+        if (_filling || ((ListBox)sender).SelectedItem is not FolderRow row) return;
         _folder = row.Folder;
         CloseMessage();
         await CloseComposeAsync();
@@ -228,7 +262,7 @@ public partial class MainWindow : Window
 
     private async void OnSearch(object sender, TextChangedEventArgs e)
     {
-        SearchHint.Visibility = SearchBox.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+        (SearchHint.Visibility, ClearSearch.Visibility) = SearchBox.Text == "" ? (Visibility.Visible, Visibility.Collapsed) : (Visibility.Collapsed, Visibility.Visible);
         _wanted = PageSize;
         await ReloadAsync();
     }
@@ -238,6 +272,12 @@ public partial class MainWindow : Window
         if (_filling || _rows.Count == 0 || e.VerticalChange <= 0 || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 20) return;
         if (_rows.Count >= _wanted) { _wanted += PageSize; await ReloadAsync(); }
         else if (IsFetched(_folder) && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) { _wanted += PageSize; await FetchListAsync(_rows.Count); }
+    }
+
+    private void OnClearSearch(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = "";
+        SearchBox.Focus();
     }
 
     private void OnFind(object sender, ExecutedRoutedEventArgs e)
@@ -256,19 +296,70 @@ public partial class MainWindow : Window
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
         (_open, _shown, _pictures) = (message, null, false);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
-        ReadFrom.Text = message.Sender;
-        ReadDate.Text = message.Date.LocalDateTime.ToString("f", CultureInfo.CurrentCulture);
-        ReadTo.Text = "";
+        ReadInitials.Text = Initials(message.Sender);
+        ShowSender(new Person(message.Sender, ""));
+        ReadDate.Text = When(message.Date.LocalDateTime);
+        ReadTo.Inlines.Clear();
         Files.ItemsSource = null;
         PicturesBar.Visibility = Visibility.Collapsed;
-        MoveBar.Visibility = Visibility.Collapsed;
-        ReaderNote.Visibility = Visibility.Collapsed;
+        Start.Visibility = Visibility.Collapsed;
         Reader.Visibility = Visibility.Visible;
         ShowActions();
         await ShowOpenAsync();
         if (!message.Unread || _shown == null) return;
         await Task.Delay(ReadAfter);
         if (_open?.Unid == message.Unid && _open.Unread) await SetUnreadAsync(message.Unid, false);
+    }
+
+    private static string When(DateTime date) =>
+        (date.Date == DateTime.Today ? "Today " : date.Date == DateTime.Today.AddDays(-1) ? "Yesterday " : date.ToString("D", CultureInfo.CurrentCulture) + " ") + date.ToString("t", CultureInfo.CurrentCulture);
+
+    /// <summary>Lists people by name. Pointing at a name shows the address.</summary>
+    private void AddPeople(string label, IReadOnlyList<Person> people)
+    {
+        if (people.Count == 0) return;
+        if (ReadTo.Inlines.Count > 0) ReadTo.Inlines.Add(new LineBreak());
+        ReadTo.Inlines.Add(label + " ");
+        for (var i = 0; i < Math.Min(people.Count, NamesShown); i++)
+        {
+            if (i > 0) ReadTo.Inlines.Add(", ");
+            ReadTo.Inlines.Add(new Italic(NameOf(people[i])));
+        }
+        if (people.Count > NamesShown)
+            ReadTo.Inlines.Add(new Run($" and {people.Count - NamesShown} more") { ToolTip = string.Join("\n", people.Skip(NamesShown).Select(p => p.Name)) });
+    }
+
+    /// <summary>Sent mail is listed as "To" someone, which is said again below.</summary>
+    private void ShowSender(Person sender)
+    {
+        ReadFrom.Inlines.Clear();
+        var name = NameOf(sender);
+        name.FontWeight = FontWeights.SemiBold;
+        if (Home != Folder.Sent) ReadFrom.Inlines.Add(new Run("From: "));
+        ReadFrom.Inlines.Add(name);
+    }
+
+    private static Run NameOf(Person person)
+    {
+        var name = new Run(person.Name) { ToolTip = About(person) };
+        name.SetResourceReference(TextElement.ForegroundProperty, "Accent");
+        return name;
+    }
+
+    /// <summary>The first letters of the first and last name.</summary>
+    private static string Initials(string sender)
+    {
+        var names = (sender.StartsWith("To ", StringComparison.Ordinal) ? sender[3..] : sender).Split(',')[0].Split(' ').Where(n => n != "" && char.IsLetterOrDigit(n[0])).ToList();
+        return (names.Count == 0 ? "" : names.Count == 1 ? names[0][..1] : names[0][..1] + names[^1][..1]).ToUpperInvariant();
+    }
+
+    private static string About(Person person) => person.Address == "" ? person.Name + "\nNo email address on this message" : person.Name == person.Address ? person.Address : person.Name + "\n" + person.Address;
+
+    /// <summary>Fills in names for people known only by address.</summary>
+    private IReadOnlyList<Person> WithNames(IReadOnlyList<Person> people)
+    {
+        var names = _store.NamesOf(people.Where(p => p.Name == "" || p.Name.Contains('@')).Select(p => p.Address));
+        return people.Select(p => p.Name == "" || p.Name.Contains('@') ? p with { Name = names.GetValueOrDefault(p.Address, p.Address) } : p).ToList();
     }
 
     private async Task ShowOpenAsync()
@@ -290,9 +381,28 @@ public partial class MainWindow : Window
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;
+        var (to, cc, bcc) = await Task.Run(() => (WithNames(MessageParser.Names(content.To)), WithNames(MessageParser.Names(content.Cc)), WithNames(MessageParser.Names(content.Bcc))));
+        if (unid != _open?.Unid) return;
         _shown = content;
-        ReadTo.Text = (content.To == "" ? "" : "To " + content.To) + (content.Cc == "" ? "" : ", cc " + content.Cc);
+        if (Home != Folder.Sent && MessageParser.Names(content.FromAddress).FirstOrDefault() is { } sender) ShowSender(sender with { Name = _open.Sender });
+        ReadTo.Inlines.Clear();
+        AddPeople("To:", to);
+        AddPeople("Cc:", cc);
+        AddPeople("Bcc:", bcc);
         Files.ItemsSource = content.Attachments;
+        ShowPage();
+        if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, content);
+    }
+
+    /// <summary>Only for messages someone opens, and once each. The text is already on show, so a failure costs only the pictures.</summary>
+    private async Task FetchPicturesAsync(string unid, MessageContent content)
+    {
+        try { content = await Task.Run(() => _domino.PicturesAsync(unid, content, _closing.Token)); }
+        catch (OperationCanceledException) { return; }
+        catch (DominoException e) { _data.Log($"pictures not fetched: {e.Problem}"); return; }
+        await Task.Run(() => _store.SaveContent(unid, content));
+        if (unid != _open?.Unid) return;
+        _shown = content;
         ShowPage();
     }
 
@@ -324,7 +434,7 @@ public partial class MainWindow : Window
     {
         (_open, _shown) = (null, null);
         Reader.Visibility = Visibility.Hidden;
-        ReaderNote.Visibility = Visibility.Visible;
+        Start.Visibility = Visibility.Visible;
     }
 
     // ---- changes
@@ -341,8 +451,17 @@ public partial class MainWindow : Window
         PutBackButton.Visibility = When(trash);
         ReplyButton.Visibility = ReplyAllButton.Visibility = ForwardButton.Visibility = FlagButton.Visibility = DeleteButton.Visibility = When(!trash);
         UnreadButton.Visibility = MoveButton.Visibility = When(!trash && home != Folder.Sent && home != Folder.Drafts);
-        UnreadButton.Content = _open is { Unread: true } ? "Mark read" : "Mark unread";
-        FlagButton.Content = _open is { Flagged: true } ? "Unflag" : "Flag";
+        FlagIcon.Filled = _open is { Flagged: true };
+        FlagButton.SetResourceReference(ForegroundProperty, FlagIcon.Filled ? "Flag" : "Text");
+        UnreadIcon.Data = (Geometry)FindResource(_open is { Unread: true } ? "IconRead" : "IconUnread");
+        Name(UnreadButton, _open is { Unread: true } ? "Mark read" : "Mark unread", "U");
+        Name(FlagButton, FlagIcon.Filled ? "Remove flag" : "Flag", "S");
+
+        static void Name(Button button, string name, string key)
+        {
+            button.ToolTip = $"{name} ({key})";
+            AutomationProperties.SetName(button, name);
+        }
     }
 
     private async void OnMessageKey(object sender, KeyEventArgs e)
@@ -358,7 +477,7 @@ public partial class MainWindow : Window
             Key.F => ForwardAsync,
             Key.S => ToggleFlagAsync,
             Key.U when !sent => () => SetUnreadAsync(_open.Unid, !_open.Unread),
-            Key.M when !sent => () => { ShowPlaces(true); return Task.CompletedTask; },
+            Key.M when !sent => () => { ShowPlaces(); return Task.CompletedTask; },
             Key.Delete => DeleteAsync,
             _ => null
         };
@@ -370,7 +489,7 @@ public partial class MainWindow : Window
     private async void OnToggleUnread(object sender, RoutedEventArgs e) { if (_open != null) await SetUnreadAsync(_open.Unid, !_open.Unread); }
     private async void OnToggleFlag(object sender, RoutedEventArgs e) => await ToggleFlagAsync();
     private async void OnDelete(object sender, RoutedEventArgs e) => await DeleteAsync();
-    private void OnMove(object sender, RoutedEventArgs e) => ShowPlaces(MoveBar.Visibility != Visibility.Visible);
+    private void OnMove(object sender, RoutedEventArgs e) => ShowPlaces();
 
     private Task SetUnreadAsync(string unid, bool unread) => TryAsync(() => _sync.SetUnreadAsync(unid, unread, _closing.Token));
 
@@ -379,23 +498,66 @@ public partial class MainWindow : Window
         if (_open is { } message) await TryAsync(() => _sync.SetFlaggedAsync(message.Unid, !message.Flagged, _closing.Token));
     }
 
-    private void ShowPlaces(bool show)
+    /// <summary>A menu is a window of its own, so it can lie over the message, and the arrow keys work in it.</summary>
+    private void ShowPlaces()
     {
-        MoveBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) return;
-        var home = Home;
-        var places = SyncEngine.Folders(_store).Prepend(Folder.Inbox).Where(f => f != home).ToList();
-        Places.ItemsSource = places;
-        MoveText.Text = places.Count > 0 ? "Move to" : "You have no folders to move this to.";
-        // Lets the keyboard pick a folder straight after pressing M.
-        Dispatcher.InvokeAsync(() => Places.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)), DispatcherPriority.Input);
+        if (_open is not { } message || Home is not { } home) return;
+        var items = SyncEngine.Folders(_store).Prepend(Folder.Inbox).Where(f => f != home)
+            .Select(f => (object)Item(f.Name, f == Folder.Inbox ? "Inbox" : "Folder", async () => await MoveAsync(message, home, f))).ToList();
+        items.Add(new Separator());
+        items.Add(Item("New folder", "Plus", async () => { if (NewFolder() is { } made) await MoveAsync(message, home, made); }));
+        ShowMenu(MoveButton, (menu, button) => new(button.Width - menu.Width, button.Height), items);
     }
 
-    private async void OnPlace(object sender, RoutedEventArgs e)
+    private Task MoveAsync(StoredMessage message, Folder from, Folder to) =>
+        LeaveListAsync(message, () => _sync.MoveAsync(message.Unid, from, to, _closing.Token), $"Moved to {to.Name}", () => _sync.MoveAsync(message.Unid, to, from, _closing.Token));
+
+    private static MenuItem Item(string text, string? icon, Action chosen)
     {
-        if (_open is not { } message || Home is not { } home || sender is not Button { DataContext: Folder place }) return;
-        MoveBar.Visibility = Visibility.Collapsed;
-        await LeaveListAsync(message, () => _sync.MoveAsync(message.Unid, home, place, _closing.Token), $"Moved to {place.Name}", () => _sync.MoveAsync(message.Unid, place, home, _closing.Token));
+        // A text block, because a header given as text would take an underscore for a shortcut key.
+        var item = new MenuItem { Header = new TextBlock { Text = text }, Icon = icon == null ? null : new Icon { Data = (Geometry)Application.Current.FindResource("Icon" + icon) } };
+        AutomationProperties.SetName(item, text);
+        item.Click += (_, _) => chosen();
+        return item;
+    }
+
+    /// <summary>Opens a menu at a place worked out from the sizes of the menu and of what it belongs to. Left to itself, Windows picks the side by a system setting.</summary>
+    private static void ShowMenu(FrameworkElement from, Func<Size, Size, Point> place, IEnumerable<object> items)
+    {
+        var menu = new ContextMenu { PlacementTarget = from, Placement = PlacementMode.Custom, CustomPopupPlacementCallback = (menu, target, _) => [new(place(menu, target), PopupPrimaryAxis.None)], ItemsSource = items, FontSize = 14 };
+        menu.SetResourceReference(BackgroundProperty, "Raised");
+        menu.SetResourceReference(BorderBrushProperty, "Line");
+        menu.IsOpen = true;
+    }
+
+    private void OnNewFolder(object sender, RoutedEventArgs e)
+    {
+        if (NewFolder() is not null) ShowToast("Folder created", null);
+    }
+
+    /// <summary>Asks for a name and makes the folder. Null when that didn't happen, or Domino hasn't listed it yet.</summary>
+    private Folder? NewFolder()
+    {
+        Folder? made = null;
+        new NewFolderWindow(this, async name =>
+        {
+            if (SyncEngine.FolderNameProblem(name, SyncEngine.Folders(_store)) is { } problem) return problem;
+            try { made = await Task.Run(() => _sync.CreateFolderAsync(name, _closing.Token)); return null; }
+            catch (OperationCanceledException) { return null; }
+            catch (DominoException e) { return "The folder was not made. " + e.Message; }
+        }).ShowDialog();
+        return made;
+    }
+
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        var who = Item("Signed in as " + _account.Email, null, () => { });
+        // Only there to be read. Turning it off would make it too faint.
+        (who.IsHitTestVisible, who.Focusable) = (false, false);
+        who.SetResourceReference(ForegroundProperty, "Second");
+        var signOut = Item("Sign out", null, SignOut);
+        signOut.SetResourceReference(ForegroundProperty, "Bad");
+        ShowMenu(SettingsRow, (menu, row) => new(0, -menu.Height), [who, new Separator(), Item("Signature", null, () => EditSignature(_compose)), signOut]);
     }
 
     private async Task DeleteAsync()
@@ -490,12 +652,12 @@ public partial class MainWindow : Window
         finally { button.IsEnabled = true; }
     }
 
-    private async void OnSignOut(object sender, RoutedEventArgs e)
+    private async void SignOut()
     {
         if (MessageBox.Show(this, "Sign out of ACMail? This removes your password and the copy of your mail from this computer. Your mail on Domino is not affected, and the server address is remembered.",
                 "Sign out", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-        SignOutButton.IsEnabled = false;
-        if (!await FinishWritingAsync()) { SignOutButton.IsEnabled = true; return; }
+        SettingsButton.IsEnabled = false;
+        if (!await FinishWritingAsync()) { SettingsButton.IsEnabled = true; return; }
         _leaving = true;
         _closing.Cancel();
         await _syncing;

@@ -16,9 +16,10 @@ public sealed record SyncStatus(SyncState State, string Text);
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
-    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1);
+    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id", DirectoryAsked = "directory asked";
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
 
+    private readonly SemaphoreSlim _askedFor = new(0);
     private DateTime _lastCompare = DateTime.MinValue;
     // Counts the person's own changes. A list that was asked for before a change, or during
     // one, is out of date by the time it arrives and would undo the change on screen.
@@ -26,6 +27,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
+
+    /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
+    public void Refresh()
+    {
+        _lastCompare = DateTime.MinValue;
+        Report(SyncState.Working, "Syncing...");
+        if (_askedFor.CurrentCount == 0) _askedFor.Release();
+    }
 
     /// <summary>Runs until cancelled, or until Domino rejects the password.</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -43,7 +52,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 if (e.Problem == DominoProblem.WrongPassword) { Report(SyncState.NeedsSignIn, e.Message); return; }
                 Report(SyncState.Offline, e.Message);
             }
-            try { await Task.Delay(CheckEvery, ct); }
+            try { await _askedFor.WaitAsync(CheckEvery, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -56,7 +65,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
-            Report(SyncState.Working, store.Count(Folder.Inbox) <= NewestCount ? "Getting your mail list" : "Checking for changes");
+            Report(SyncState.Working, "Syncing...");
             var timer = Stopwatch.StartNew();
             before = Volatile.Read(ref _changes);
             var inbox = await WholeInboxAsync(ct);
@@ -67,9 +76,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             }
             try
             {
-                var (inboxId, own) = await domino.FoldersAsync(ct);
-                store.SetFact(InboxId, inboxId);
-                store.SetFact(FolderList, JsonSerializer.Serialize(own));
+                await FetchFoldersAsync(ct);
                 await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
             }
             catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
@@ -77,6 +84,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 // The inbox matters more than these. They are asked for again at the next full check.
                 log($"folders or drafts refused: {e.Problem}");
             }
+            await FetchDirectoryAsync(ct);
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }
@@ -88,6 +96,49 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     /// <summary>The person's own folders, as of the last full check.</summary>
     public static IReadOnlyList<Folder> Folders(MailStore store) => store.Fact(FolderList) is { } saved ? JsonSerializer.Deserialize<List<Folder>>(saved)! : [];
+
+    /// <summary>Once a day. When it is refused, the people from mail on this computer are suggested instead.</summary>
+    private async Task FetchDirectoryAsync(CancellationToken ct)
+    {
+        if (long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
+        IReadOnlyList<Person>? people;
+        // Mail matters more. This is tried again at the next full check.
+        try { people = await domino.PeopleAsync(ct); }
+        catch (DominoException e) { log($"directory: {e.Problem}"); return; }
+        if (people is { Count: > 0 }) store.SaveDirectory(people);
+        store.SetFact(DirectoryAsked, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+        log(people == null ? "directory: not available" : $"directory: {people.Count} people");
+    }
+
+    private async Task FetchFoldersAsync(CancellationToken ct)
+    {
+        var (inboxId, own) = await domino.FoldersAsync(ct);
+        store.SetFact(InboxId, inboxId);
+        store.SetFact(FolderList, JsonSerializer.Serialize(own));
+    }
+
+    /// <summary>Why a folder can't have this name, or null when it can.</summary>
+    public static string? FolderNameProblem(string name, IEnumerable<Folder> own) =>
+        name == "" ? "Give the folder a name."
+        // Domino reads these as a folder inside another, a second name, and a hidden folder.
+        : name.Contains('\\') || name.Contains('|') || name[0] == '(' ? "A folder name can't have \\ or | in it, or start with (."
+        : own.Concat([Folder.Inbox, MailStore.Flagged, Folder.Drafts, Folder.Sent, Folder.Trash]).FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } taken ? $"You already have a folder called {taken.Name}."
+        : null;
+
+    /// <summary>Makes a folder on Domino. Null when it was made but Domino hasn't listed it yet.</summary>
+    public async Task<Folder?> CreateFolderAsync(string name, CancellationToken ct)
+    {
+        await domino.CreateFolderAsync(name, ct);
+        try { await FetchFoldersAsync(ct); }
+        catch (DominoException e)
+        {
+            // It exists, so this must not look like a failure and be tried again. The next check lists it.
+            log($"folders after making one: {e.Problem}");
+            _lastCompare = DateTime.MinValue;
+        }
+        MailChanged?.Invoke();
+        return Folders(store).FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Fetches part of a list that isn't kept current on its own. False when there is no older mail left in it.</summary>
     public async Task<bool> FetchListAsync(Folder folder, int skip, int count, CancellationToken ct)
@@ -135,7 +186,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         int done = 0, failed = 0;
         while (store.WithoutBody(RecentBodies, BodyBatch, includeUnread) is { Count: > 0 } batch)
         {
-            Report(SyncState.Working, done == 0 ? "Getting messages" : $"Getting messages, {done:N0} so far");
+            Report(SyncState.Working, "Syncing...");
             await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (unid, token) =>
             {
                 try

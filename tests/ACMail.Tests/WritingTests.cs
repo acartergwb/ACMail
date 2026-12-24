@@ -60,7 +60,7 @@ public sealed class WritingTests : IDisposable
     {
         var html = OutgoingMail.Forward(Message(), Content("<script>go()</script><img src=\"data:image/png;base64,AA\"><b onclick=\"go()\">Kept</b>"), "").Html();
         Assert.Contains("<b>Kept</b>", html);
-        foreach (var bad in new[] { "go()", "data:image" }) Assert.DoesNotContain(bad, html);
+        Assert.DoesNotContain("go()", html);
     }
 
     [Fact]
@@ -165,5 +165,16 @@ public sealed class WritingTests : IDisposable
             command.ExecuteNonQuery();
         }
         Assert.Equal("Precious", Assert.Single(new MailStore(file, _key).Drafts()).Mail.Subject);
+    }
+
+    [Fact]
+    public void Pictures_in_quoted_mail_travel_beside_the_text()
+    {
+        var mail = new OutgoingMail(["lee@company.example"], [], [], "FW: x", "Look", "<p>Hi</p><img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:image/gif;base64,AAA\">", Files: [new("a.pdf", [1, 2])]);
+        var sent = MimeKit.MimeMessage.Load(new MemoryStream(mail.Mime("sam@company.example")), Ct);
+        Assert.DoesNotContain("data:image", sent.HtmlBody);
+        var read = MessageParser.FromMime(mail.Mime("sam@company.example"))!;
+        Assert.Contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\">", read.Html);
+        Assert.Equal(["a.pdf"], read.Attachments);
     }
 }

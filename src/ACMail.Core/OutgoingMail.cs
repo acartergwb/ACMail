@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using MimeKit;
 using MimeKit.Utils;
 
@@ -9,7 +10,7 @@ namespace ACMail.Core;
 public sealed record OutgoingFile(string Name, byte[] Content);
 
 /// <summary>A message being written. <see cref="Quoted"/> is the cleaned HTML of the message it answers or forwards.</summary>
-public sealed record OutgoingMail(IReadOnlyList<string> To, IReadOnlyList<string> Cc, IReadOnlyList<string> Bcc, string Subject, string Body,
+public sealed partial record OutgoingMail(IReadOnlyList<string> To, IReadOnlyList<string> Cc, IReadOnlyList<string> Bcc, string Subject, string Body,
     string Quoted = "", string InReplyTo = "", IReadOnlyList<OutgoingFile>? Files = null)
 {
     /// <summary>The mail server's limit for one message, files included.</summary>
@@ -90,7 +91,29 @@ public sealed record OutgoingMail(IReadOnlyList<string> To, IReadOnlyList<string
             message.InReplyTo = InReplyTo.Trim('<', '>');
             message.References.Add(InReplyTo.Trim('<', '>'));
         }
-        var body = new Multipart("mixed") { new TextPart("html") { Text = Html(), ContentTransferEncoding = ContentEncoding.Base64 } };
+        var pictures = new List<MimePart>();
+        // Pictures from the message being answered travel beside the text, since many mail apps don't show ones written into it.
+        var html = DataPicture().Replace(Html(), m =>
+        {
+            var data = new byte[m.Groups[2].Length];
+            if (!Convert.TryFromBase64String(m.Groups[2].Value, data, out var size)) return ""; // Damaged where it came from.
+            var type = ContentType.Parse(m.Groups[1].Value);
+            var id = MimeUtils.GenerateMessageId("acmail");
+            pictures.Add(new MimePart(type)
+            {
+                Content = new MimeContent(new MemoryStream(data, 0, size)), ContentTransferEncoding = ContentEncoding.Base64, ContentId = id,
+                ContentDisposition = new ContentDisposition(ContentDisposition.Inline), FileName = $"picture{pictures.Count + 1}.{type.MediaSubtype}"
+            });
+            return "cid:" + id;
+        });
+        MimeEntity text = new TextPart("html") { Text = html, ContentTransferEncoding = ContentEncoding.Base64 };
+        if (pictures.Count > 0)
+        {
+            var related = new MultipartRelated { Root = text };
+            foreach (var picture in pictures) related.Add(picture);
+            text = related;
+        }
+        var body = new Multipart("mixed") { text };
         foreach (var file in Files ?? [])
             body.Add(new MimePart(MimeTypes.GetMimeType(file.Name))
             {
@@ -104,4 +127,6 @@ public sealed record OutgoingMail(IReadOnlyList<string> To, IReadOnlyList<string
         message.WriteTo(format, raw);
         return raw.ToArray();
     }
+
+    [GeneratedRegex(@"data:(image/[a-z]+);base64,([A-Za-z0-9+/]+=*)", RegexOptions.None, 1000)] private static partial Regex DataPicture();
 }

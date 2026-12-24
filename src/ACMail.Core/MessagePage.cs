@@ -37,12 +37,14 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         return new MessagePage(html, policy, !showPictures && OnlinePicture().IsMatch(content.Html));
     }
 
-    /// <summary>A message's HTML made safe to send on inside another one, without its own styles or embedded pictures.</summary>
+    /// <summary>A message's HTML made safe to send on inside another one, without its own styles.</summary>
     public static string ForQuoting(string html, string text)
     {
         if (html == "" || Clean(html) is not var (_, body)) return "<div>" + WebUtility.HtmlEncode(text).Replace("\n", "<br>\r\n") + "</div>";
-        return EmbeddedPicture().Replace(body, "");
+        return body;
     }
+
+    public static string WithoutPictures(string html) => EmbeddedPicture().Replace(html, "");
 
     private static (string Styles, string Body)? Clean(string html)
     {
@@ -52,6 +54,8 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         catch (Exception) { return null; }
         foreach (var node in document.DocumentNode.Descendants().Where(n => n.Name is "script" or "iframe" or "frame" or "frameset" or "object" or "embed" or "applet" or "link" or "meta" or "base" or "title"
                 or "video" or "audio" or "button" or "input" or "select" or "textarea" || n.NodeType == HtmlNodeType.Comment
+                // A picture on Domino's own website, such as an invisible spacer. It would show as broken.
+                || (n.Name == "img" && n.GetAttributeValue("src", "") is ['/', not '/', ..])
                 // The label of a Notes attachment. Files are listed above the message.
                 || (n.Name == "a" && n.GetAttributeValue("href", "").Contains("/$FILE/", StringComparison.OrdinalIgnoreCase))).ToList())
             node.Remove();

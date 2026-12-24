@@ -84,4 +84,13 @@ public class PageTests
         }
         finally { File.Delete(path); }
     }
+
+    [Fact]
+    public void Pictures_only_domino_can_reach_are_left_out()
+    {
+        var html = Page("<img src=\"/icons/ecblank.gif\"><img src=\"//a.example/x.png\"><img src=\"data:image/png;base64,AA\">").Html;
+        Assert.DoesNotContain("ecblank", html);
+        Assert.Contains("a.example", html);
+        Assert.Contains("data:image/png", html);
+    }
 }

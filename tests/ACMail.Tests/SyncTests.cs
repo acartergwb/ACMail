@@ -289,4 +289,38 @@ public sealed class SyncTests : IDisposable
         _store.SaveContent(7.ToString("X32"), _store.Content(7.ToString("X32"))! with { Attachments = ["a.pdf"] });
         Assert.Equal([7.ToString("X32")], _store.List(Folder.Inbox, 0, 200).Where(m => m.HasFiles).Select(m => m.Unid));
     }
+
+    [Fact]
+    public async Task People_come_from_the_directory_first_and_from_mail_after()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _store.SaveContent(5.ToString("X32"), _store.Content(5.ToString("X32"))! with { FromAddress = "Dora Outside <dora@vendor.example>" });
+        Assert.Equal(["Dana Ruiz", "Dora Outside"], _store.People("d", 8).Where(p => p.Name[0] == 'D').Select(p => p.Name));
+        Assert.Equal("dana@company.example", Assert.Single(_store.People("ruiz", 8)).Address);
+        Assert.Equal("Front Desk", Assert.Single(_store.People("kiosk", 8)).Name);
+        Assert.Empty(_store.People("address", 8));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(1, _domino.DirectoryReads);
+    }
+
+    [Fact]
+    public async Task Mail_still_works_when_the_directory_is_refused()
+    {
+        _domino.RefusesDirectory = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Contains("directory: not available", _log);
+        Assert.Equal(120, _store.Count(Folder.Inbox));
+        Assert.Contains(_store.People("dana", 8), p => p.Address == "dana@company.example");
+        _domino.Token = "token-2";
+        await _sync.SyncOnceAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_directory_that_never_answers_does_not_hold_up_mail()
+    {
+        _domino.Before = r => r.RequestUri!.AbsolutePath == "/api/v1/query" ? throw new HttpRequestException("down") : null;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Contains("directory: Unreachable", _log);
+        Assert.Empty(_store.WithoutBody(200, 10, true));
+    }
 }

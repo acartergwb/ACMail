@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ACMail.App"
-        Title="ACMail" Width="1200" Height="780" MinWidth="820" MinHeight="480" WindowStartupLocation="CenterScreen"
+        xmlns:web="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="ACMail" Width="1360" Height="860" MinWidth="960" MinHeight="480" WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Back}" Foreground="{DynamicResource Text}" FontSize="14">
   <Window.Resources>
     <local:MailTime x:Key="MailTime"/>
@@ -15,13 +16,13 @@
   </Window.CommandBindings>
   <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="376"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="184"/><ColumnDefinition Width="376"/><ColumnDefinition/></Grid.ColumnDefinitions>
 
-    <Border Grid.ColumnSpan="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,8">
+    <Border Grid.ColumnSpan="3" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,8">
       <DockPanel>
         <Button x:Name="SignOutButton" DockPanel.Dock="Right" Content="Sign out" Click="OnSignOut" Margin="16,0,0,0"/>
         <TextBlock x:Name="Status" DockPanel.Dock="Right" Style="{StaticResource Quiet}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-        <Grid Width="420" HorizontalAlignment="Left">
+        <Grid Width="460" HorizontalAlignment="Left" Margin="168,0,0,0">
           <TextBox x:Name="SearchBox" MinHeight="34" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
           <DockPanel x:Name="SearchHint" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False">
             <TextBlock DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Quiet}"/>
@@ -31,20 +32,37 @@
       </DockPanel>
     </Border>
 
-    <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+    <ListBox x:Name="Folders" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="8,16" SelectionChanged="OnFolder" ItemContainerStyle="{StaticResource Row}"
+             AutomationProperties.Name="Folders" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding Unread}" FontSize="13" Margin="8,0,0,0"/>
+            <TextBlock Text="{Binding Folder.Name}" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0">
       <Grid>
-        <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6" SelectionChanged="OnSelect" AutomationProperties.Name="Messages"
-                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll"
+        <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6" SelectionChanged="OnSelect" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
                  VirtualizingPanel.VirtualizationMode="Recycling">
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
-              <Setter Property="AutomationProperties.Name" Value="{Binding Subject}"/>
+              <Setter Property="AutomationProperties.Name" Value="{Binding Message.Subject}"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Back" CornerRadius="6" Padding="10,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+                    <StackPanel>
+                      <TextBlock x:Name="Heading" Text="{Binding Heading}" Style="{StaticResource Quiet}" FontWeight="SemiBold" Margin="11,10,0,4"/>
+                      <Border x:Name="Back" CornerRadius="6" Padding="10,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter/></Border>
+                    </StackPanel>
                     <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Back}"/></Trigger>
+                      <DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Heading" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      <DataTrigger Binding="{Binding Heading}" Value="New"><Setter TargetName="Heading" Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger>
+                      <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                       <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
                       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
                     </ControlTemplate.Triggers>
@@ -57,14 +75,14 @@
             <DataTemplate>
               <StackPanel>
                 <DockPanel>
-                  <TextBlock x:Name="Time" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="8,0,0,0" Text="{Binding Date, Converter={StaticResource MailTime}}"/>
-                  <TextBlock x:Name="Sender" Text="{Binding Sender}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="Time" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="8,0,0,0" Text="{Binding Message.Date, Converter={StaticResource MailTime}}"/>
+                  <TextBlock x:Name="Sender" Text="{Binding Message.Sender}" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
-                <TextBlock x:Name="Subject" Text="{Binding Subject}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding Preview}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
+                <TextBlock x:Name="Subject" Text="{Binding Message.Subject}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Message.Preview}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" MaxHeight="20"/>
               </StackPanel>
               <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding Unread}" Value="True">
+                <DataTrigger Binding="{Binding Message.Unread}" Value="True">
                   <Setter TargetName="Sender" Property="FontWeight" Value="Bold"/>
                   <Setter TargetName="Subject" Property="FontWeight" Value="Bold"/>
                   <Setter TargetName="Time" Property="Foreground" Value="{DynamicResource Accent}"/>
@@ -77,30 +95,37 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Surface}">
-      <Grid>
-        <TextBlock x:Name="ReaderNote" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Pick a message to read it here."/>
-        <DockPanel x:Name="Reader" Margin="32,24,16,16" Visibility="Collapsed">
-          <StackPanel DockPanel.Dock="Top" Margin="0,0,16,16">
-            <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="700" HorizontalAlignment="Left"/>
-            <DockPanel Margin="0,10,0,0" MaxWidth="700" HorizontalAlignment="Left">
-              <TextBlock x:Name="ReadFrom" FontWeight="SemiBold"/>
-              <TextBlock x:Name="ReadDate" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
+    <Grid Grid.Row="1" Grid.Column="2" Background="{DynamicResource Surface}">
+      <DockPanel x:Name="Reader" Visibility="Hidden">
+        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="32,10">
+          <Button x:Name="UnreadButton" Content="Mark unread" Click="OnToggleUnread" HorizontalAlignment="Left" ToolTip="U"/>
+        </Border>
+        <StackPanel DockPanel.Dock="Top" Margin="32,24,32,16">
+          <TextBlock x:Name="ReadSubject" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis"/>
+          <DockPanel Margin="0,10,0,0">
+            <TextBlock x:Name="ReadDate" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="16,1,0,0"/>
+            <TextBlock x:Name="ReadFrom" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+          <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+          <ItemsControl x:Name="Files" Margin="0,4,0,0">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate><Button Content="{Binding}" Click="OnSaveFile" Margin="0,8,8,0" MaxWidth="320" ToolTip="Save this file"/></DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Border x:Name="PicturesBar" Background="{DynamicResource Back}" CornerRadius="8" Padding="14,8,8,8" Margin="0,14,0,0" Visibility="Collapsed">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Show pictures" Click="OnShowPictures"/>
+              <TextBlock Style="{StaticResource Quiet}" VerticalAlignment="Center" TextWrapping="Wrap" Text="Pictures are hidden, so the sender can't tell you opened this."/>
             </DockPanel>
-            <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis" MaxWidth="700" HorizontalAlignment="Left" Margin="0,4,0,0"/>
-            <TextBlock x:Name="ReadFiles" Style="{StaticResource Quiet}" TextWrapping="Wrap" MaxWidth="700" HorizontalAlignment="Left" Margin="0,4,0,0"/>
-          </StackPanel>
-          <ScrollViewer x:Name="ReadScroll" VerticalScrollBarVisibility="Auto">
-            <!-- Text only for now. The message's HTML is never rendered here. -->
-            <TextBox x:Name="ReadText" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" FontSize="15"
-                     Padding="0" MaxWidth="700" HorizontalAlignment="Left" AutomationProperties.Name="Message">
-              <TextBox.Template>
-                <ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" VerticalScrollBarVisibility="Disabled"/></ControlTemplate>
-              </TextBox.Template>
-            </TextBox>
-          </ScrollViewer>
-        </DockPanel>
-      </Grid>
-    </Border>
+          </Border>
+        </StackPanel>
+        <Grid>
+          <web:WebView2 x:Name="Browser" AutomationProperties.Name="Message"/>
+          <Border x:Name="BodyNote" Background="{DynamicResource Surface}" Visibility="Collapsed"><TextBlock x:Name="BodyNoteText" Style="{StaticResource Quiet}" Margin="32,4" TextWrapping="Wrap"/></Border>
+        </Grid>
+      </DockPanel>
+      <TextBlock x:Name="ReaderNote" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Pick a message to read it here."/>
+    </Grid>
   </Grid>
 </Window>

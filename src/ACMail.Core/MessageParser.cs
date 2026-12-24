@@ -17,6 +17,8 @@ public sealed record MessageContent(string From, string To, string Cc, string Me
 /// </summary>
 public static partial class MessageParser
 {
+    private const int MaxPictures = 5_000_000;
+
     public static bool HasSender(JsonObject document) => First(document, "INetFrom", "From") != "";
 
     public static MessageContent FromDocument(JsonObject document)
@@ -100,10 +102,27 @@ public static partial class MessageParser
 
     private static (string Html, string Text, IReadOnlyList<string> Attachments) Body(MimeMessage mime)
     {
-        var html = mime.HtmlBody ?? "";
+        var html = WithPictures(mime.HtmlBody ?? "", mime);
         var text = mime.TextBody?.Trim() ?? "";
         return (html, text != "" ? text : ToText(html),
             mime.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType.Name ?? "").Where(n => n != "").ToList());
+    }
+
+    /// <summary>Puts pictures that travel inside the message, such as a logo, into its HTML.</summary>
+    private static string WithPictures(string html, MimeMessage mime)
+    {
+        var room = MaxPictures;
+        foreach (var part in mime.BodyParts.OfType<MimePart>())
+        {
+            if (string.IsNullOrEmpty(part.ContentId) || part.Content == null || !html.Contains("cid:" + part.ContentId, StringComparison.OrdinalIgnoreCase)) continue;
+            var type = part.ContentType.MimeType.ToLowerInvariant();
+            if (type is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/bmp")) continue;
+            using var picture = new MemoryStream();
+            part.Content.DecodeTo(picture);
+            if ((room -= (int)picture.Length) < 0) break;
+            html = html.Replace("cid:" + part.ContentId, $"data:{type};base64,{Convert.ToBase64String(picture.GetBuffer(), 0, (int)picture.Length)}", StringComparison.OrdinalIgnoreCase);
+        }
+        return html;
     }
 
     private static string? Boundary(string body)

@@ -18,7 +18,8 @@ internal sealed class FakeDomino : HttpMessageHandler
     }
 
     public static readonly Uri Address = new("https://mail.company.example");
-    public List<Mail> Inbox = [];
+    public List<Mail> Inbox = [], Projects = [];
+    public bool SortsOtherLists = true;
     public string Password = "right";
     public string Token = "token-1";
     public int SignIns, MessageReads, Lists;
@@ -38,17 +39,19 @@ internal sealed class FakeDomino : HttpMessageHandler
         }
         if (request.Headers.Authorization?.Parameter != Token) return new(HttpStatusCode.Unauthorized);
         if (path == "/api/v1/userinfo") return Json(new JsonObject { ["email"] = "sam@company.example" });
+        var patch = request.Method == HttpMethod.Patch ? JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject().Single() : default;
         lock (Inbox)
         {
-            if (path.EndsWith("/inbox"))
+            if (path.EndsWith("/labels")) return Json(new JsonArray(Label("IN", "($Inbox)", true), Label("F1", "Projects", true), Label("V1", "By size", false)));
+            if (path.EndsWith("/inbox")) { Lists++; return List(Inbox, request, true); }
+            if (path.EndsWith("/messages/F1")) return List(Projects, request, SortsOtherLists);
+            if (path.EndsWith("/sent")) return List(Inbox, request, SortsOtherLists);
+            if (request.Method == HttpMethod.Patch)
             {
-                Lists++;
-                var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
-                return Json(new JsonArray(Inbox.OrderByDescending(m => m.Date).Skip(int.Parse(query["skip"]!)).Take(int.Parse(query["count"]!)).Select(m => (JsonNode)new JsonObject
-                {
-                    ["@unid"] = m.Unid, ["@unread"] = m.Unread, ["$73"] = m.Subject, ["$93"] = "CN=Dana Ruiz/O=Company", ["$70"] = m.Date.ToString("O"), ["$Abstract"] = "Preview"
-                }).ToArray()));
+                foreach (var unid in patch.Value!.AsArray()) Inbox.Single(m => m.Unid == (string?)unid).Unread = patch.Key == "unreadOn";
+                return new(HttpStatusCode.OK);
             }
+            if (path.Contains("/attachments/")) return new(HttpStatusCode.OK) { Content = new StringContent("file: " + Uri.UnescapeDataString(path.Split('/')[^1])) };
             var parts = path.Split('/');
             var mail = Inbox.FirstOrDefault(m => m.Unid == parts[4]);
             if (mail == null || Broken.Contains(mail.Unid)) return new(HttpStatusCode.InternalServerError);
@@ -59,6 +62,21 @@ internal sealed class FakeDomino : HttpMessageHandler
             if (mail.Mime == null) { document["INetFrom"] = "Dana Ruiz <dana@company.example>"; document["InetSendTo"] = new JsonArray("sam@company.example", "lee@company.example"); }
             return Json(document);
         }
+    }
+
+    private static JsonObject Label(string id, string view, bool isFolder) => new() { ["FolderId"] = id, ["View"] = view, ["DisplayName"] = view, ["isFolder"] = isFolder };
+
+    /// <summary>Like Domino, oldest first unless a sort column is given.</summary>
+    private static HttpResponseMessage List(List<Mail> mail, HttpRequestMessage request, bool sortable)
+    {
+        var query = HttpUtility.ParseQueryString(request.RequestUri!.Query);
+        if (query["column"] != null && !sortable) return new(HttpStatusCode.BadRequest);
+        var rows = query["column"] == null ? mail.OrderBy(m => m.Date) : mail.OrderByDescending(m => m.Date);
+        return Json(new JsonArray(rows.Skip(int.Parse(query["skip"] ?? "0")).Take(int.Parse(query["count"]!)).Select(m => (JsonNode)new JsonObject
+        {
+            ["@unid"] = m.Unid, ["@unread"] = m.Unread, ["$73"] = m.Subject, ["$93"] = "CN=Dana Ruiz/O=Company", ["$70"] = m.Date.ToString("O"), ["$Abstract"] = "Preview",
+            ["$65"] = m.Subject, ["$62"] = m.Date.ToString("O"), ["$82"] = new JsonArray("CN=Lee Park/O=Company", "CN=Tom Weller/O=Company")
+        }).ToArray()));
     }
 
     private static HttpResponseMessage Json(JsonNode body) => new(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString()) };

@@ -1,0 +1,78 @@
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using HtmlAgilityPack;
+
+namespace ACMail.Core;
+
+/// <summary>Colors for the page, as CSS values.</summary>
+public sealed record PageColors(string Back, string Text, string Link);
+
+/// <summary>
+/// A message as a page that is safe to show. The policy is the real protection: it goes out as
+/// a header, so nothing in the message can change it, and it blocks scripts, frames, forms and
+/// everything from the internet. Taking tags out covers what a policy can't, such as
+/// refreshing to another address or looking up a host name early.
+/// </summary>
+public sealed partial record MessagePage(string Html, string Policy, bool HasHiddenPictures)
+{
+    private const int MaxDepth = 400;
+
+    public static MessagePage Build(MessageContent content, PageColors colors, bool showPictures)
+    {
+        var (styles, body) = content.Html == "" ? ("", PlainText(content.Text)) : Clean(content.Html) ?? ("", PlainText(content.Text));
+        // Mail with its own background was designed for white paper. Everything else follows
+        // the app's colors and font, since Notes puts its own small font on every line.
+        var paper = content.Html != "" && Background().IsMatch(content.Html);
+        var look = paper
+            ? "body{background:#fff;color:#1b1c21}"
+            : $"body{{background:{colors.Back};color:{colors.Text}}}body *{{color:inherit!important;font-family:inherit!important}}body font:not([size]),body font[size='2'],body font[size='3']{{font-size:inherit!important}}body a,body a *{{color:{colors.Link}!important}}";
+        var html = $$"""
+            <!doctype html><html><head><meta charset="utf-8"><title>Message</title>{{styles}}<style>
+            body{margin:0;padding:4px 32px 32px;font:15px/1.6 'Segoe UI Variable Text','Segoe UI',sans-serif;overflow-wrap:anywhere}
+            img{max-width:100%;height:auto}.plain{white-space:pre-wrap;max-width:700px}{{look}}
+            </style></head><body>{{body}}</body></html>
+            """;
+        var policy = $"default-src 'none'; style-src 'unsafe-inline'; img-src data:{(showPictures ? " https:" : "")}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox allow-popups allow-top-navigation-by-user-activation";
+        return new MessagePage(html, policy, !showPictures && OnlinePicture().IsMatch(content.Html));
+    }
+
+    private static (string Styles, string Body)? Clean(string html)
+    {
+        // Tags nested too deeply could crash the parser. Such a message is shown as text.
+        var document = new HtmlDocument { OptionMaxNestedChildNodes = MaxDepth };
+        try { document.LoadHtml(html); }
+        catch (Exception) { return null; }
+        foreach (var node in document.DocumentNode.Descendants().Where(n => n.Name is "script" or "iframe" or "frame" or "frameset" or "object" or "embed" or "applet" or "link" or "meta" or "base" or "title"
+                or "video" or "audio" or "button" or "input" or "select" or "textarea" || n.NodeType == HtmlNodeType.Comment
+                // The label of a Notes attachment. Files are listed above the message.
+                || (n.Name == "a" && n.GetAttributeValue("href", "").Contains("/$FILE/", StringComparison.OrdinalIgnoreCase))).ToList())
+            node.Remove();
+        foreach (var node in document.DocumentNode.Descendants().Where(n => n.HasAttributes))
+            foreach (var attribute in node.Attributes.Where(a => a.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || a.Name is "ping" or "srcdoc").ToList())
+                attribute.Remove();
+        var styles = document.DocumentNode.Descendants("style").ToList();
+        var css = string.Concat(styles.Select(s => s.OuterHtml));
+        foreach (var style in styles) style.Remove();
+        var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
+        return (css, body.InnerHtml);
+    }
+
+    private static string PlainText(string text)
+    {
+        var html = new StringBuilder("<div class=\"plain\">");
+        var at = 0;
+        foreach (Match link in Address().Matches(text))
+        {
+            html.Append(WebUtility.HtmlEncode(text[at..link.Index]));
+            var address = WebUtility.HtmlEncode(link.Value);
+            html.Append($"<a href=\"{address}\">{address}</a>");
+            at = link.Index + link.Length;
+        }
+        return html.Append(WebUtility.HtmlEncode(text[at..])).Append("</div>").ToString();
+    }
+
+    [GeneratedRegex(@"\bbackground(-color)?\s*[:=]|\bbgcolor\s*=", RegexOptions.IgnoreCase, 1000)] private static partial Regex Background();
+    [GeneratedRegex(@"(src|background)\s*=\s*[""']?\s*(https?:)?//|url\(\s*[""']?\s*(https?:)?//", RegexOptions.IgnoreCase, 1000)] private static partial Regex OnlinePicture();
+    [GeneratedRegex(@"https?://[^\s<>""']+[^\s<>""'.,;:!?)\]]", RegexOptions.IgnoreCase, 1000)] private static partial Regex Address();
+}

@@ -35,12 +35,12 @@ public sealed class SyncTests : IDisposable
     {
         for (var n = 1; n <= 300; n++) _domino.Inbox.Add(new(-n));
         await _sync.SyncOnceAsync(Ct);
-        Assert.Equal(420, _store.Count());
+        Assert.Equal(420, _store.Count(Folder.Inbox));
         Assert.Empty(_store.WithoutBody(200, 10, true));
         // 200 copied, plus one message read twice to check that downloading keeps mail unread.
         Assert.Equal(201, _domino.MessageReads);
         Assert.Null(_store.Content((-300).ToString("X32")));
-        Assert.Equal(12, _store.List(0, 200).Count(m => m.Unread));
+        Assert.Equal(12, _store.List(Folder.Inbox, 0, 200).Count(m => m.Unread));
         Assert.Equal("Body of message 7", _store.Content(7.ToString("X32"))!.Text);
     }
 
@@ -55,8 +55,8 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         Assert.Equal(lists + 1, _domino.Lists);
         Assert.Equal(before + 1, _domino.MessageReads);
-        Assert.Equal(121, _store.Count());
-        Assert.False(_store.List(1, 1)[0].Unread);
+        Assert.Equal(121, _store.Count(Folder.Inbox));
+        Assert.False(_store.List(Folder.Inbox, 1, 1)[0].Unread);
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         _domino.Inbox.RemoveAt(115);
         await _sync.SyncOnceAsync(Ct);
-        Assert.Equal(119, _store.Count());
+        Assert.Equal(119, _store.Count(Folder.Inbox));
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class SyncTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         _domino.Inbox.RemoveAt(0);
         await Engine().SyncOnceAsync(Ct);
-        Assert.Equal(119, _store.Count());
+        Assert.Equal(119, _store.Count(Folder.Inbox));
     }
 
     [Fact]
@@ -86,6 +86,28 @@ public sealed class SyncTests : IDisposable
         // Only the one message used for the check lost its mark.
         Assert.Equal(11, _domino.Inbox.Count(m => m.Unread));
         Assert.Equal(11, _store.WithoutBody(200, 50, true).Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Folders_and_sent_mail_are_fetched_only_when_asked_for(bool sortable)
+    {
+        _domino.SortsOtherLists = sortable;
+        for (var n = 500; n < 530; n++) _domino.Projects.Add(new(n));
+        await _sync.SyncOnceAsync(Ct);
+        var projects = Assert.Single(SyncEngine.Folders(_store));
+        Assert.Equal("Projects", projects.Name);
+        Assert.Equal(0, _store.Count(projects));
+
+        Assert.Equal(sortable, await _sync.FetchListAsync(projects, 0, 20, Ct));
+        Assert.Equal(529.ToString("X32"), _store.List(projects, 0, 1)[0].Unid.PadLeft(32, '0'));
+        await _sync.FetchListAsync(projects, 20, 20, Ct);
+        Assert.Equal(30, _store.Count(projects));
+        Assert.Equal(120, _store.Count(Folder.Inbox));
+
+        await _sync.FetchListAsync(Folder.Sent, 0, 20, Ct);
+        Assert.Equal("To Lee Park, Tom Weller", _store.List(Folder.Sent, 0, 1)[0].Sender);
     }
 
     [Fact]
@@ -106,7 +128,7 @@ public sealed class SyncTests : IDisposable
             _domino.Before = r => r.RequestUri!.AbsolutePath.EndsWith("/inbox") ? answer() : null;
             await Assert.ThrowsAsync<DominoException>(() => Engine().SyncOnceAsync(Ct));
         }
-        Assert.Equal(120, _store.Count());
+        Assert.Equal(120, _store.Count(Folder.Inbox));
     }
 
     [Fact]

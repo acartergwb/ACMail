@@ -13,8 +13,14 @@ public sealed class DominoException(DominoProblem problem, string message) : Exc
     public DominoProblem Problem { get; } = problem;
 }
 
-/// <summary>One row of the inbox list.</summary>
-public sealed record InboxEntry(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
+/// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
+public sealed record Folder(string Id, string Name)
+{
+    public static readonly Folder Inbox = new("inbox", "Inbox"), Sent = new("sent", "Sent");
+}
+
+/// <summary>One row of a mail list.</summary>
+public sealed record MailEntry(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
 
 /// <summary>
 /// The calls ACMail makes to the Domino REST API. The token lives in this object only.
@@ -24,8 +30,7 @@ public sealed record InboxEntry(string Unid, string Subject, string Sender, Date
 public sealed class DominoClient : IDisposable
 {
     private const string Pim = "api/pim-v1/";
-    // Column names in the inbox view.
-    private const string DateColumn = "$70", SubjectColumn = "$73", SenderColumn = "$93", PreviewColumn = "$Abstract";
+    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
 
     private readonly HttpClient _http;
     private readonly string _user, _password;
@@ -42,7 +47,7 @@ public sealed class DominoClient : IDisposable
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All })
         {
             BaseAddress = new Uri(server.GetLeftPart(UriPartial.Authority) + "/"),
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = Timeout.InfiniteTimeSpan // Each request sets its own.
         };
     }
 
@@ -58,14 +63,51 @@ public sealed class DominoClient : IDisposable
         return Text(info?["email"]);
     }
 
-    public async Task<IReadOnlyList<InboxEntry>> InboxAsync(int skip, int count, CancellationToken ct = default)
+    /// <summary>
+    /// Part of a mail list, newest first. A server that can't sort this list is asked for all of
+    /// it instead, so the answer can hold more rows than <paramref name="count"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<MailEntry>> ListAsync(Folder folder, int skip, int count, CancellationToken ct = default)
     {
-        var json = await JsonAsync($"{Pim}inbox?count={count}&skip={skip}&unread=true&column={DateColumn}&direction=des", ct);
-        if (json is not JsonArray rows) throw new DominoException(DominoProblem.NotDomino, "Domino sent an inbox list ACMail can't read.");
-        return rows.OfType<JsonObject>().Where(r => IsUnid(Text(r["@unid"]))).Select(r => new InboxEntry(
-            Text(r["@unid"]).ToUpperInvariant(), Text(r[SubjectColumn]), MessageParser.DisplayName(Text(r[SenderColumn])),
-            MessageParser.Date(Text(r[DateColumn])), Text(r[PreviewColumn]), Text(r["@unread"]) == "true")).ToList();
+        // The sent view names its columns differently.
+        var sent = folder == Folder.Sent;
+        var (date, subject) = sent ? ("$62", "$65") : ("$70", "$73");
+        var path = Pim + (sent ? "sent?" : folder == Folder.Inbox ? "inbox?unread=true&" : $"messages/{Uri.EscapeDataString(folder.Id)}?unread=true&");
+        JsonNode? json;
+        try { json = await JsonAsync($"{path}count={count}&skip={skip}&column={date}&direction=des", ct); }
+        catch (DominoException e) when (e.Problem == DominoProblem.Refused && folder != Folder.Inbox)
+        {
+            if (skip > 0) return [];
+            json = await JsonAsync($"{path}count=10000", ct);
+        }
+        if (json is not JsonArray rows) throw new DominoException(DominoProblem.NotDomino, "Domino sent a mail list ACMail can't read.");
+        return rows.OfType<JsonObject>().Where(r => IsUnid(Text(r["@unid"]))).Select(r => new MailEntry(
+            Text(r["@unid"]).ToUpperInvariant(), Text(r[subject]), sent ? "To " + Names(r["$82"] ?? r["AltWho"]) : Names(r["$93"]),
+            MessageParser.Date(Text(r[date])), Text(r["$Abstract"]), Text(r["@unread"]) == "true")).ToList();
     }
+
+    /// <summary>The person's own folders. This is a slow call for Domino, so ask rarely.</summary>
+    public async Task<IReadOnlyList<Folder>> FoldersAsync(CancellationToken ct = default) =>
+        (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>()
+            // Names in parentheses are Domino's own views.
+            .Where(l => Text(l["isFolder"]) == "true" && Text(l["FolderId"]) != "" && Text(l["View"]) is { Length: > 0 } view && view[0] != '(')
+            .Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList();
+
+    public async Task SetUnreadAsync(string unid, bool unread, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not a message id.", nameof(unid));
+        await SendAsync(HttpMethod.Patch, Pim + "messages", "application/json", ct, new JsonObject { [unread ? "unreadOn" : "unreadOff"] = new JsonArray(unid) });
+    }
+
+    public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid) || name is "." or "..") throw new ArgumentException("Not an attachment.");
+        var file = await SendAsync(HttpMethod.Get, $"{Pim}attachments/{unid}/{Uri.EscapeDataString(name)}", "*/*", ct, limit: ForFiles);
+        return file.Length > 0 ? file : throw new DominoException(DominoProblem.Refused, "Domino sent an empty file.");
+    }
+
+    private static string Names(JsonNode? value) =>
+        value is JsonArray many ? string.Join(", ", many.Select(n => MessageParser.DisplayName(Text(n))).Where(n => n != "")) : MessageParser.DisplayName(Text(value));
 
     public async Task<MessageContent> MessageAsync(string unid, CancellationToken ct = default)
     {
@@ -81,7 +123,7 @@ public sealed class DominoClient : IDisposable
     private async Task<JsonNode?> JsonAsync(string path, CancellationToken ct) =>
         Parse(await SendAsync(HttpMethod.Get, path, "application/json", ct));
 
-    private async Task<byte[]> SendAsync(HttpMethod method, string path, string accept, CancellationToken ct)
+    private async Task<byte[]> SendAsync(HttpMethod method, string path, string accept, CancellationToken ct, JsonNode? content = null, TimeSpan? limit = null)
     {
         var token = await TokenAsync(null, ct);
         for (var again = false; ; again = true)
@@ -89,7 +131,8 @@ public sealed class DominoClient : IDisposable
             using var request = new HttpRequestMessage(method, path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             request.Headers.Accept.ParseAdd(accept);
-            var (status, body) = await ExchangeAsync(request, ct);
+            if (content != null) request.Content = JsonBody(content);
+            var (status, body) = await ExchangeAsync(request, limit ?? Usual, ct);
             if (status == HttpStatusCode.Unauthorized && !again) { token = await TokenAsync(token, ct); continue; }
             if ((int)status is >= 200 and < 300) return body;
             throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).");
@@ -107,9 +150,9 @@ public sealed class DominoClient : IDisposable
             if (_passwordRejected) throw WrongPassword();
             using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/auth")
             {
-                Content = new StringContent(new JsonObject { ["username"] = _user, ["password"] = _password }.ToJsonString(), Encoding.UTF8, "application/json")
+                Content = JsonBody(new JsonObject { ["username"] = _user, ["password"] = _password })
             };
-            var (status, body) = await ExchangeAsync(request, ct);
+            var (status, body) = await ExchangeAsync(request, Usual, ct);
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 _passwordRejected = true;
@@ -123,12 +166,14 @@ public sealed class DominoClient : IDisposable
         finally { _signingIn.Release(); }
     }
 
-    private async Task<(HttpStatusCode Status, byte[] Body)> ExchangeAsync(HttpRequestMessage request, CancellationToken ct)
+    private async Task<(HttpStatusCode Status, byte[] Body)> ExchangeAsync(HttpRequestMessage request, TimeSpan limit, CancellationToken ct)
     {
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timed.CancelAfter(limit);
         try
         {
-            using var response = await _http.SendAsync(request, ct);
-            return (response.StatusCode, await response.Content.ReadAsByteArrayAsync(ct));
+            using var response = await _http.SendAsync(request, timed.Token);
+            return (response.StatusCode, await response.Content.ReadAsByteArrayAsync(timed.Token));
         }
         catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.SecureConnectionError)
         {
@@ -139,6 +184,8 @@ public sealed class DominoClient : IDisposable
             throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.");
         }
     }
+
+    private static StringContent JsonBody(JsonNode body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
 
     private static DominoException WrongPassword() => new(DominoProblem.WrongPassword,
         "Domino did not accept that password. This is your Domino internet password, which can differ from your Notes ID password.");

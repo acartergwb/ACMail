@@ -10,7 +10,7 @@ public partial class App : Application
     private static readonly Dictionary<string, (string Light, string Dark)> Palette = new()
     {
         ["Back"] = ("#F1F2F5", "#18181C"), ["Surface"] = ("#FFFFFF", "#202126"), ["Line"] = ("#D5D8DE", "#3A3C42"),
-        ["Text"] = ("#1B1C21", "#DCDEE4"), ["Second"] = ("#555963", "#A3A6AF"), ["Selected"] = ("#E3E6EB", "#33353D"),
+        ["Text"] = ("#1B1C21", "#DCDEE4"), ["Second"] = ("#555963", "#A3A6AF"), ["Selected"] = ("#E3E6EB", "#33353D"), ["Hover"] = ("#ECEEF2", "#292A30"),
         ["Accent"] = ("#14724A", "#48C78E"), ["OnAccent"] = ("#FFFFFF", "#0C1C14"),
         ["Warn"] = ("#6B4C00", "#EBC765"), ["Bad"] = ("#A32020", "#F08A8A")
     };
@@ -47,6 +47,13 @@ public partial class App : Application
         last?.Close();
     }
 
+    /// <summary>Raised after Windows switches between light and dark.</summary>
+    public event Action? ColorsChanged;
+
+    public PageColors PageColors => new(Css("Surface"), Css("Text"), Css("Accent"));
+
+    private string Css(string name) => ((SolidColorBrush)Resources[name]).Color is var c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : "";
+
     private void ApplyColors()
     {
         var light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is not 0;
@@ -58,5 +65,6 @@ public partial class App : Application
             // The focus line under text boxes follows the app's accent, not the Windows one, which can be red.
             if (name == "Accent") Resources["TextControlFocusedBorderBrush"] = Resources["TextControlElevationBorderFocusedBrush"] = Resources["TextControlBorderBrushFocused"] = brush;
         }
+        ColorsChanged?.Invoke();
     }
 }

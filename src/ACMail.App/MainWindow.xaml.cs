@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private static readonly TimeSpan ReadAfter = TimeSpan.FromSeconds(1);
     /// <summary>A shorter time away than this doesn't end the New group.</summary>
     private static readonly TimeSpan Away = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan UndoFor = TimeSpan.FromSeconds(10);
 
     private readonly DataFolder _data;
     private readonly Account _account;
@@ -42,6 +43,8 @@ public partial class MainWindow : Window
     private bool _synced, _filling, _fetchingList, _pictures, _canShow;
     private DateTimeOffset _lastLook;
     private DateTime? _leftAt;
+    private Func<Task>? _undo;
+    private readonly DispatcherTimer _toastTimer = new() { Interval = UndoFor };
 
     public MainWindow(DataFolder data, Account account, DominoClient domino)
     {
@@ -54,6 +57,8 @@ public partial class MainWindow : Window
 
         Messages.ItemsSource = _rows;
         Folders.ItemsSource = _folderRows;
+
+        _toastTimer.Tick += (_, _) => HideToast();
 
         Loaded += async (_, _) =>
         {
@@ -133,7 +138,7 @@ public partial class MainWindow : Window
             var found = searching ? _store.Search(typed, 0, wanted).Select(m => new MailRow(m, null)).ToList()
                 : MailRow.Group(_store.List(folder, 0, wanted), folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
             var unread = _store.UnreadCount(Folder.Inbox);
-            var all = new[] { new FolderRow(Folder.Inbox, unread == 0 ? "" : unread.ToString("N0", CultureInfo.CurrentCulture)), new FolderRow(Folder.Sent, "") };
+            var all = new[] { new FolderRow(Folder.Inbox, unread == 0 ? "" : unread.ToString("N0", CultureInfo.CurrentCulture)), new FolderRow(MailStore.Flagged, ""), new FolderRow(Folder.Sent, "") };
             return (found, all.Concat(SyncEngine.Folders(_store).Select(f => new FolderRow(f, ""))).ToList());
         });
         if (load != _loads) return;
@@ -143,7 +148,7 @@ public partial class MainWindow : Window
         Fill(_rows, rows, r => r.Message.Unid);
         Messages.SelectedItem = _rows.FirstOrDefault(r => r.Message.Unid == _open?.Unid);
         _filling = false;
-        if (_open != null && rows.FirstOrDefault(r => r.Message.Unid == _open.Unid) is { } now) { _open = now.Message; ShowUnreadButton(); }
+        if (_open != null && rows.FirstOrDefault(r => r.Message.Unid == _open.Unid) is { } now) { _open = now.Message; ShowActions(); }
         ShowListNote();
     }
 
@@ -169,15 +174,15 @@ public partial class MainWindow : Window
     {
         if (_filling || Folders.SelectedItem is not FolderRow row) return;
         _folder = row.Folder;
-        (_open, _shown) = (null, null);
-        Reader.Visibility = Visibility.Hidden;
-        ReaderNote.Visibility = Visibility.Visible;
+        CloseMessage();
         _wanted = PageSize;
         if (SearchBox.Text != "") SearchBox.Text = "";
         await ReloadAsync();
         // The inbox is kept current. Other lists are fetched when someone looks at them.
-        if (_folder != Folder.Inbox) { _wholeLists.Remove(_folder.Id); await FetchListAsync(0); }
+        if (IsFetched(_folder)) { _wholeLists.Remove(_folder.Id); await FetchListAsync(0); }
     }
+
+    private static bool IsFetched(Folder folder) => folder != Folder.Inbox && folder != MailStore.Flagged;
 
     private async Task FetchListAsync(int skip)
     {
@@ -191,7 +196,7 @@ public partial class MainWindow : Window
         finally { _fetchingList = false; }
         await ReloadAsync();
         // Another folder was picked while this one loaded.
-        if (_folder != folder && _folder != Folder.Inbox) await FetchListAsync(0);
+        if (_folder != folder && IsFetched(_folder)) await FetchListAsync(0);
     }
 
     private async void OnSearch(object sender, TextChangedEventArgs e)
@@ -205,7 +210,7 @@ public partial class MainWindow : Window
     {
         if (_filling || _rows.Count == 0 || e.VerticalChange <= 0 || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 20) return;
         if (_rows.Count >= _wanted) { _wanted += PageSize; await ReloadAsync(); }
-        else if (_folder != Folder.Inbox && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) { _wanted += PageSize; await FetchListAsync(_rows.Count); }
+        else if (IsFetched(_folder) && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) { _wanted += PageSize; await FetchListAsync(_rows.Count); }
     }
 
     private void OnFind(object sender, ExecutedRoutedEventArgs e)
@@ -226,9 +231,10 @@ public partial class MainWindow : Window
         ReadTo.Text = "";
         Files.ItemsSource = null;
         PicturesBar.Visibility = Visibility.Collapsed;
+        MoveBar.Visibility = Visibility.Collapsed;
         ReaderNote.Visibility = Visibility.Collapsed;
         Reader.Visibility = Visibility.Visible;
-        ShowUnreadButton();
+        ShowActions();
         await ShowOpenAsync();
         if (!message.Unread || _shown == null) return;
         await Task.Delay(ReadAfter);
@@ -284,37 +290,140 @@ public partial class MainWindow : Window
         ShowPage();
     }
 
-    private void ShowUnreadButton()
+    private void CloseMessage()
     {
-        UnreadButton.Visibility = _folder == Folder.Sent ? Visibility.Hidden : Visibility.Visible;
-        UnreadButton.Content = _open is { Unread: true } ? "Mark read" : "Mark unread";
+        (_open, _shown) = (null, null);
+        Reader.Visibility = Visibility.Hidden;
+        ReaderNote.Visibility = Visibility.Visible;
     }
 
-    private async void OnToggleUnread(object sender, RoutedEventArgs e)
+    // ---- changes
+
+    /// <summary>The list the open message is in. In search results and Flagged that isn't the folder on show.</summary>
+    private Folder? Home => _open == null ? null
+        : SearchBox.Text == "" && _folder != MailStore.Flagged ? _folder
+        : _store.FoldersOf(_open.Unid).Select(id => id == Folder.Inbox.Id ? Folder.Inbox : id == Folder.Sent.Id ? Folder.Sent : SyncEngine.Folders(_store).FirstOrDefault(f => f.Id == id)).FirstOrDefault(f => f != null);
+
+    private void ShowActions()
     {
-        if (_open != null) await SetUnreadAsync(_open.Unid, !_open.Unread);
+        var sent = Home == Folder.Sent;
+        UnreadButton.Visibility = MoveButton.Visibility = sent ? Visibility.Collapsed : Visibility.Visible;
+        UnreadButton.Content = _open is { Unread: true } ? "Mark read" : "Mark unread";
+        FlagButton.Content = _open is { Flagged: true } ? "Unflag" : "Flag";
     }
 
     private async void OnMessageKey(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.U || Keyboard.Modifiers != ModifierKeys.None || _open == null || _folder == Folder.Sent) return;
+        if (_open == null || Keyboard.Modifiers != ModifierKeys.None) return;
+        var sent = Home == Folder.Sent;
+        Func<Task>? action = e.Key switch
+        {
+            Key.S => ToggleFlagAsync,
+            Key.U when !sent => () => SetUnreadAsync(_open.Unid, !_open.Unread),
+            Key.M when !sent => () => { ShowPlaces(true); return Task.CompletedTask; },
+            Key.Delete => DeleteAsync,
+            _ => null
+        };
+        if (action == null) return;
         e.Handled = true;
-        await SetUnreadAsync(_open.Unid, !_open.Unread);
+        await action();
     }
 
-    /// <summary>Changes here first, then on Domino, and puts it back if Domino refuses.</summary>
-    private async Task SetUnreadAsync(string unid, bool unread)
+    private async void OnToggleUnread(object sender, RoutedEventArgs e) { if (_open != null) await SetUnreadAsync(_open.Unid, !_open.Unread); }
+    private async void OnToggleFlag(object sender, RoutedEventArgs e) => await ToggleFlagAsync();
+    private async void OnDelete(object sender, RoutedEventArgs e) => await DeleteAsync();
+    private void OnMove(object sender, RoutedEventArgs e) => ShowPlaces(MoveBar.Visibility != Visibility.Visible);
+
+    private Task SetUnreadAsync(string unid, bool unread) => TryAsync(() => _sync.SetUnreadAsync(unid, unread, _closing.Token));
+
+    private async Task ToggleFlagAsync()
     {
-        await Task.Run(() => _store.SetUnread(unid, unread));
+        if (_open is { } message) await TryAsync(() => _sync.SetFlaggedAsync(message.Unid, !message.Flagged, _closing.Token));
+    }
+
+    private void ShowPlaces(bool show)
+    {
+        MoveBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        var home = Home;
+        var places = SyncEngine.Folders(_store).Prepend(Folder.Inbox).Where(f => f != home).ToList();
+        Places.ItemsSource = places;
+        MoveText.Text = places.Count > 0 ? "Move to" : "You have no folders to move this to.";
+        // Lets the keyboard pick a folder straight after pressing M.
+        Dispatcher.InvokeAsync(() => Places.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)), DispatcherPriority.Input);
+    }
+
+    private async void OnPlace(object sender, RoutedEventArgs e)
+    {
+        if (_open is not { } message || Home is not { } home || sender is not Button { DataContext: Folder place }) return;
+        MoveBar.Visibility = Visibility.Collapsed;
+        await LeaveListAsync(message, () => _sync.MoveAsync(message.Unid, home, place, _closing.Token), $"Moved to {place.Name}", () => _sync.MoveAsync(message.Unid, place, home, _closing.Token));
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_open is not { } message || Home is not { } home) return;
+        await LeaveListAsync(message, () => _sync.DeleteAsync(message.Unid, home, _closing.Token), "Moved to Trash", () => _sync.RestoreAsync(message.Unid, home, _closing.Token));
+    }
+
+    /// <summary>Takes a message off the list, opens the one after it, and offers to undo.</summary>
+    private async Task LeaveListAsync(StoredMessage message, Func<Task> change, string done, Func<Task> undo)
+    {
+        // The next message is opened before this one goes, so a reload in between can't lose the place.
+        var at = _rows.ToList().FindIndex(r => r.Message.Unid == message.Unid);
+        var next = at < 0 ? null : at + 1 < _rows.Count ? _rows[at + 1] : at > 0 ? _rows[at - 1] : null;
+        CloseMessage();
+        if (next != null)
+        {
+            Messages.SelectedItem = next;
+            Messages.UpdateLayout();
+            (Messages.ItemContainerGenerator.ContainerFromItem(next) as ListBoxItem)?.Focus();
+        }
+        ShowToast(done, undo);
+        var changing = TryAsync(change);
         await ReloadAsync();
-        try { await Task.Run(() => _domino.SetUnreadAsync(unid, unread, _closing.Token)); }
-        catch (OperationCanceledException) { }
+        if (!await changing && _undo == undo) HideToast();
+    }
+
+    /// <summary>
+    /// Makes a change. The local copy is changed before this first waits, so a reload right after
+    /// calling it already shows the result. False, with the reason on show, when Domino didn't make it.
+    /// </summary>
+    private async Task<bool> TryAsync(Func<Task> change)
+    {
+        try { await change(); return true; }
+        catch (OperationCanceledException) { return false; }
         catch (DominoException e)
         {
-            await Task.Run(() => _store.SetUnread(unid, !unread));
-            await ReloadAsync();
-            Show(new SyncStatus(SyncState.Offline, e.Message));
+            Show(new SyncStatus(SyncState.Offline, "That change was not made. " + e.Message));
+            return false;
         }
+    }
+
+    private void ShowToast(string text, Func<Task> undo)
+    {
+        _undo = undo;
+        ToastText.Text = text;
+        Toast.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void HideToast()
+    {
+        _undo = null;
+        _toastTimer.Stop();
+        Toast.Visibility = Visibility.Collapsed;
+    }
+
+    private void CanUndo(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _undo != null;
+
+    private async void OnUndo(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (_undo is not { } undo) return;
+        HideToast();
+        await TryAsync(undo);
     }
 
     private async void OnSaveFile(object sender, RoutedEventArgs e)

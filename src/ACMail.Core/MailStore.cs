@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ACMail.Core;
 
-public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
+public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool Flagged);
 
 /// <summary>The local copy of the mail: one encrypted SQLite file with a full-text index. Safe to use from several threads.</summary>
 public sealed class MailStore
@@ -12,7 +12,12 @@ public sealed class MailStore
     private const int MaxFailures = 3;
 
     /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
-    private const int Version = 2;
+    private const int Version = 3;
+
+    /// <summary>Mail deleted here, kept until the next start so a delete can be undone.</summary>
+    private static readonly Folder Deleted = new("deleted", "Deleted");
+    /// <summary>Not a list on Domino: every message known to be flagged.</summary>
+    public static readonly Folder Flagged = new("flagged", "Flagged");
 
     private readonly string _connection;
     private readonly Lock _writing = new();
@@ -29,7 +34,7 @@ public sealed class MailStore
             CREATE TABLE IF NOT EXISTS message (
                 id INTEGER PRIMARY KEY,
                 unid TEXT NOT NULL UNIQUE,
-                subject TEXT NOT NULL, sender TEXT NOT NULL, date INTEGER NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL,
+                subject TEXT NOT NULL, sender TEXT NOT NULL, date INTEGER NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL, flagged INTEGER NOT NULL DEFAULT 0,
                 has_body INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
                 sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT);
             CREATE INDEX IF NOT EXISTS message_date ON message (date DESC, id DESC);
@@ -39,11 +44,14 @@ public sealed class MailStore
             CREATE VIRTUAL TABLE IF NOT EXISTS message_words USING fts5(subject, people, body);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             PRAGMA user_version = {Version};
+            DELETE FROM place WHERE folder = '{Deleted.Id}';
             """);
+        DropLost(c);
     }
 
     public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, """
-        SELECT unid, subject, sender, date, preview, unread FROM message WHERE id IN (SELECT id FROM place WHERE folder = $folder)
+        SELECT unid, subject, sender, date, preview, unread, flagged FROM message
+        WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'deleted'))
         ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
         """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
 
@@ -52,16 +60,16 @@ public sealed class MailStore
     {
         var words = typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).Select(w => $"\"{w.Replace("\"", "\"\"")}\"*").ToList();
         return words.Count == 0 ? [] : Read(c => Rows(c, """
-            SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread FROM message_words w JOIN message m ON m.id = w.rowid
-            WHERE message_words MATCH $words ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
+            SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread, m.flagged FROM message_words w JOIN message m ON m.id = w.rowid
+            WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'deleted') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
             """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip)));
     }
 
     public MessageContent? Content(string unid) => Read(c =>
     {
-        using var command = Command(c, "SELECT sender, sent_to, cc, message_id, html, text, attachments FROM message WHERE unid = $unid AND has_body = 1", ("$unid", unid));
+        using var command = Command(c, "SELECT sender, sent_to, cc, message_id, html, text, attachments, flagged FROM message WHERE unid = $unid AND has_body = 1", ("$unid", unid));
         using var r = command.ExecuteReader();
-        return r.Read() ? new MessageContent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), JsonSerializer.Deserialize<List<string>>(r.GetString(6))!) : null;
+        return r.Read() ? new MessageContent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), JsonSerializer.Deserialize<List<string>>(r.GetString(6))!, r.GetInt32(7) != 0) : null;
     });
 
     public int Count(Folder folder) => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM place WHERE folder = $folder", ("$folder", folder.Id)).ExecuteScalar()));
@@ -70,6 +78,26 @@ public sealed class MailStore
         "SELECT count(*) FROM message WHERE unread = 1 AND id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id)).ExecuteScalar()));
 
     public void SetUnread(string unid, bool unread) => Write(c => Run(c, "UPDATE message SET unread = $unread WHERE unid = $unid", ("$unid", unid), ("$unread", unread ? 1 : 0)));
+
+    public void SetFlagged(string unid, bool flagged) => Write(c => Run(c, "UPDATE message SET flagged = $flagged WHERE unid = $unid", ("$unid", unid), ("$flagged", flagged ? 1 : 0)));
+
+    public IReadOnlyList<string> FoldersOf(string unid) => Read(c =>
+    {
+        using var command = Command(c, "SELECT folder FROM place WHERE id = (SELECT id FROM message WHERE unid = $unid)", ("$unid", unid));
+        using var r = command.ExecuteReader();
+        var found = new List<string>();
+        while (r.Read()) found.Add(r.GetString(0));
+        return found;
+    });
+
+    public void Move(string unid, Folder from, Folder to) => Write(c =>
+    {
+        Run(c, "INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid", ("$to", to.Id), ("$unid", unid));
+        return Run(c, "DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid)", ("$from", from.Id), ("$unid", unid));
+    });
+
+    public void Delete(string unid, Folder from) => Move(unid, from, Deleted);
+    public void Restore(string unid, Folder to) => Move(unid, Deleted, to);
 
     /// <summary>Makes a local list match the whole of Domino's, dropping mail that is no longer in it. True when anything changed.</summary>
     public bool Replace(Folder folder, IReadOnlyCollection<MailEntry> all) => Write(c =>
@@ -93,9 +121,13 @@ public sealed class MailStore
             foreach (var entry in entries) { keep.Parameters[0].Value = entry.Unid; keep.ExecuteNonQuery(); }
         var gone = Run(c, "DELETE FROM place WHERE folder = $folder AND id IN (SELECT id FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep))", ("$folder", folder.Id), ("$after", after));
         if (gone == 0) return changed;
-        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE id NOT IN (SELECT id FROM place)); DELETE FROM message WHERE id NOT IN (SELECT id FROM place);");
+        DropLost(c);
         return true;
     }
+
+    /// <summary>Drops messages that are no longer in any list.</summary>
+    private static void DropLost(SqliteConnection c) =>
+        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE id NOT IN (SELECT id FROM place)); DELETE FROM message WHERE id NOT IN (SELECT id FROM place);");
 
     private static bool SaveIn(SqliteConnection c, Folder folder, IEnumerable<MailEntry> entries)
     {
@@ -143,8 +175,8 @@ public sealed class MailStore
     public void SaveContent(string unid, MessageContent content) => Write(c =>
     {
         // The sender shown in the list stays as Domino's list has it.
-        Run(c, "UPDATE message SET has_body = 1, sent_to = $to, cc = $cc, message_id = $id, html = $html, text = $text, attachments = $files WHERE unid = $unid",
-            ("$unid", unid), ("$to", content.To), ("$cc", content.Cc), ("$id", content.MessageId), ("$html", content.Html), ("$text", content.Text), ("$files", JsonSerializer.Serialize(content.Attachments)));
+        Run(c, "UPDATE message SET has_body = 1, sent_to = $to, cc = $cc, message_id = $id, html = $html, text = $text, attachments = $files, flagged = $flagged WHERE unid = $unid",
+            ("$unid", unid), ("$to", content.To), ("$cc", content.Cc), ("$id", content.MessageId), ("$html", content.Html), ("$text", content.Text), ("$files", JsonSerializer.Serialize(content.Attachments)), ("$flagged", content.Flagged ? 1 : 0));
         return Run(c, """
             INSERT OR REPLACE INTO message_words (rowid, subject, people, body)
             SELECT id, subject, sender || ' ' || $from || ' ' || sent_to || ' ' || cc, text || ' ' || attachments FROM message WHERE unid = $unid
@@ -192,7 +224,7 @@ public sealed class MailStore
         using var command = Command(c, sql, values);
         using var r = command.ExecuteReader();
         var rows = new List<StoredMessage>();
-        while (r.Read()) rows.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)), r.GetString(4), r.GetInt32(5) != 0));
+        while (r.Read()) rows.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)), r.GetString(4), r.GetInt32(5) != 0, r.GetInt32(6) != 0));
         return rows;
     }
 

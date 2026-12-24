@@ -149,4 +149,64 @@ public sealed class SyncTests : IDisposable
         Assert.NotEmpty(_log);
         Assert.DoesNotContain(_log, l => l.Contains("Subject") || l.Contains("Dana") || l.Contains("company") || l.Contains("sam"));
     }
+
+    private string Newest => _domino.Inbox.MaxBy(m => m.Date)!.Unid;
+
+    [Fact]
+    public async Task Delete_and_move_can_be_undone()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var (unid, projects) = (Newest, SyncEngine.Folders(_store).Single());
+        await _sync.DeleteAsync(unid, Folder.Inbox, Ct);
+        Assert.Equal((119, 119, 1), (_store.Count(Folder.Inbox), _domino.Inbox.Count, _domino.Trash.Count));
+        Assert.DoesNotContain(_store.Search("120", 0, 10), m => m.Unid == unid);
+        await _sync.RestoreAsync(unid, Folder.Inbox, Ct);
+        Assert.Equal((120, 120), (_store.Count(Folder.Inbox), _domino.Inbox.Count));
+        Assert.NotNull(_store.Content(unid));
+
+        await _sync.MoveAsync(unid, Folder.Inbox, projects, Ct);
+        Assert.Equal((119, 1), (_store.Count(Folder.Inbox), _store.Count(projects)));
+        Assert.Equal(unid, Assert.Single(_domino.Projects).Unid);
+        await _sync.MoveAsync(unid, projects, Folder.Inbox, Ct);
+        Assert.Equal((120, 0), (_store.Count(Folder.Inbox), _store.Count(projects)));
+        Assert.Empty(_domino.Projects);
+    }
+
+    [Fact]
+    public async Task A_change_domino_refuses_is_put_back()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var unid = Newest;
+        _domino.Broken.Add(unid);
+        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteAsync(unid, Folder.Inbox, Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.MoveAsync(unid, Folder.Inbox, SyncEngine.Folders(_store).Single(), Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.SetFlaggedAsync(unid, true, Ct));
+        var first = _store.List(Folder.Inbox, 0, 1)[0];
+        Assert.Equal((unid, false), (first.Unid, first.Flagged));
+    }
+
+    [Fact]
+    public async Task A_list_asked_for_before_a_delete_does_not_bring_the_message_back()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var unid = Newest;
+        _domino.AfterList = async () => { _domino.AfterList = () => Task.CompletedTask; await _sync.DeleteAsync(unid, Folder.Inbox, Ct); };
+        await _sync.SyncOnceAsync(Ct);
+        Assert.NotEqual(unid, _store.List(Folder.Inbox, 0, 1)[0].Unid);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(119, _store.Count(Folder.Inbox));
+    }
+
+    [Fact]
+    public async Task Flags_set_here_or_in_notes_are_listed()
+    {
+        _domino.Inbox[3].Flagged = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(_domino.Inbox[3].Unid, Assert.Single(_store.List(MailStore.Flagged, 0, 10)).Unid);
+        await _sync.SetFlaggedAsync(Newest, true, Ct);
+        Assert.Equal(2, _store.List(MailStore.Flagged, 0, 10).Count);
+        Assert.Contains(_domino.Inbox, m => m.Unid == Newest && m.Flagged);
+        await _sync.SetFlaggedAsync(Newest, false, Ct);
+        Assert.Single(_store.List(MailStore.Flagged, 0, 10));
+    }
 }

@@ -62,12 +62,19 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         foreach (var node in document.DocumentNode.Descendants().Where(n => n.HasAttributes))
             foreach (var attribute in node.Attributes.Where(a => a.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || a.Name is "ping" or "srcdoc").ToList())
                 attribute.Remove();
+        // A bordered table with nothing in it is an empty box on the page. Notes puts them around things that
+        // were taken out above. The innermost come first, since one may be all that another holds.
+        foreach (var table in document.DocumentNode.Descendants("table").Reverse().ToList())
+            if (HasBorder(table) && !table.Descendants("img").Any() && string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(table.InnerText))) table.Remove();
         var styles = document.DocumentNode.Descendants("style").ToList();
         var css = string.Concat(styles.Select(s => s.OuterHtml));
         foreach (var style in styles) style.Remove();
         var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
         return (css, body.InnerHtml);
     }
+
+    private static bool HasBorder(HtmlNode table) =>
+        table.GetAttributeValue("border", "0").Trim() is not ("" or "0") || table.DescendantsAndSelf().Any(n => n.GetAttributeValue("style", "").Contains("border", StringComparison.OrdinalIgnoreCase));
 
     private static string PlainText(string text)
     {

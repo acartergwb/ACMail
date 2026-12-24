@@ -92,4 +92,29 @@ public class ParserTests
         Assert.Equal(notes, MessageParser.WithPictures(notes, []));
         Assert.False(MessageParser.LacksPictures(Parse("<p>Hi</p><img src=\"https://a.example/x.png?OpenElement\">")));
     }
+
+    private static string To(object names, object? addresses) => MessageParser.FromDocument(new JsonObject { ["From"] = "CN=Dana Ruiz/O=Company", ["INetFrom"] = "dana@company.example", ["SendTo"] = Node(names), ["InetSendTo"] = Node(addresses), ["Body"] = "x" }).To;
+    private static JsonNode? Node(object? value) => value is string[] many ? new JsonArray(many.Select(m => (JsonNode)m).ToArray()) : (string?)value;
+    private static string[] Shown(string list) => MessageParser.Names(list).Select(p => p.Name + "|" + p.Address).ToArray();
+
+    [Fact]
+    public void Names_and_addresses_are_matched_up_and_groups_are_kept()
+    {
+        var to = To(new[] { "CN=Lee Park/O=Company", "All Branches", "A/P Team (West)", "tom@vendor.example" }, new[] { "lee@company.example", ".", ".", "tom@vendor.example" });
+        Assert.Equal(["Lee Park|lee@company.example", "All Branches|", "A/P Team (West)|", "|tom@vendor.example"], Shown(to));
+        Assert.Equal(["lee@company.example", "tom@vendor.example"], MessageParser.People(to).Select(OutgoingMail.BareAddress));
+    }
+
+    [Fact]
+    public void Lists_that_do_not_match_up_lose_nobody()
+    {
+        Assert.Equal(["All Branches|", "|lee@company.example"], Shown(To(new[] { "CN=Lee Park/O=Company", "All Branches" }, "lee@company.example")));
+        Assert.Equal(["All Branches|"], Shown(To("All Branches", null)));
+        Assert.Equal(["All Branches|"], Shown(To("All Branches@COMPANY", ".")));
+        Assert.Equal(["Sales, \"East\"|"], Shown(To("Sales, \"East\"", ".")));
+    }
+
+    [Fact]
+    public void The_sender_has_a_name_and_an_address() =>
+        Assert.Equal(["Dana Ruiz|dana@company.example"], Shown(MessageParser.FromDocument(new JsonObject { ["From"] = "CN=Dana Ruiz/O=Company", ["INetFrom"] = "dana@company.example", ["Body"] = "x" }).FromAddress));
 }

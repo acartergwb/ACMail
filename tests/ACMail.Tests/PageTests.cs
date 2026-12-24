@@ -93,4 +93,13 @@ public class PageTests
         Assert.Contains("a.example", html);
         Assert.Contains("data:image/png", html);
     }
+
+    [Theory]
+    [InlineData("<table border=\"1\"><tr><td>&nbsp;<br></td></tr></table>", false)]
+    [InlineData("<table border=1><tr><td><table border=1><tr><td><a href=\"/m.nsf/0/$FILE/a.pdf\">a.pdf</a></td></tr></table></td></tr></table>", false)]
+    [InlineData("<table style=\"border:1px solid\"><tr><td> </td></tr></table>", false)]
+    [InlineData("<table border=1><tr><td>Total</td></tr></table>", true)]
+    [InlineData("<table border=1><tr><td><img src=\"data:image/png;base64,AA\"></td></tr></table>", true)]
+    [InlineData("<table bgcolor=red height=4><tr><td></td></tr></table>", true)]
+    public void Empty_boxes_are_left_out(string html, bool kept) => Assert.Equal(kept, Page(html).Html.Contains("<table"));
 }

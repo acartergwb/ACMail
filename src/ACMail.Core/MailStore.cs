@@ -17,10 +17,13 @@ public sealed class MailStore
     private const int MaxFailures = 3;
 
     /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
-    private const int Version = 5;
+    private const int Version = 6;
 
     /// <summary>Not a list on Domino: every message known to be flagged.</summary>
     public static readonly Folder Flagged = new("flagged", "Flagged");
+
+    /// <summary>A name in place of an address, when one is known.</summary>
+    private const string ShownSender = "CASE WHEN sender LIKE '%@%' THEN coalesce((SELECT name FROM colleague WHERE address = lower(sender)), (SELECT name FROM person WHERE address = lower(sender) AND name NOT LIKE '%@%'), sender) ELSE sender END";
 
     private readonly string _connection;
     private readonly Lock _writing = new();
@@ -57,8 +60,8 @@ public sealed class MailStore
         DropLost(c);
     }
 
-    public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, """
-        SELECT unid, subject, sender, date, preview, unread, flagged, coalesce(attachments, '[]') <> '[]' FROM message
+    public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, $$"""
+        SELECT unid, subject, {{ShownSender}}, date, preview, unread, flagged, coalesce(attachments, '[]') <> '[]' FROM message
         WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash'))
         ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
         """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
@@ -67,8 +70,8 @@ public sealed class MailStore
     public IReadOnlyList<StoredMessage> Search(string typed, int skip, int count)
     {
         var words = typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).Select(w => $"\"{w.Replace("\"", "\"\"")}\"*").ToList();
-        return words.Count == 0 ? [] : Read(c => Rows(c, """
-            SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread, m.flagged, coalesce(m.attachments, '[]') <> '[]' FROM message_words w JOIN message m ON m.id = w.rowid
+        return words.Count == 0 ? [] : Read(c => Rows(c, $$"""
+            SELECT m.unid, m.subject, {{ShownSender}}, m.date, m.preview, m.unread, m.flagged, coalesce(m.attachments, '[]') <> '[]' FROM message_words w JOIN message m ON m.id = w.rowid
             WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'trash') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
             """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip)));
     }
@@ -229,6 +232,19 @@ public sealed class MailStore
         using var r = command.ExecuteReader();
         var found = new List<Person>();
         while (r.Read()) found.Add(new(r.GetString(0), r.GetString(1)));
+        return found;
+    });
+
+    /// <summary>The names of people known by address, from the directory or from mail.</summary>
+    public IReadOnlyDictionary<string, string> NamesOf(IEnumerable<string> addresses) => Read(c =>
+    {
+        var found = new Dictionary<string, string>();
+        using var command = Command(c, "SELECT coalesce((SELECT name FROM colleague WHERE address = $a), (SELECT name FROM person WHERE address = $a AND name NOT LIKE '%@%'))", ("$a", ""));
+        foreach (var address in addresses.Distinct())
+        {
+            command.Parameters[0].Value = address;
+            if (command.ExecuteScalar() is string name) found[address] = name;
+        }
         return found;
     });
 

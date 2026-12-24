@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -24,7 +25,7 @@ public sealed record FolderRow(Folder Folder, string Count = "", bool IsOwn = fa
 /// <summary>The mail window. Lists and reading are here; writing is in MainWindow.Writing.cs.</summary>
 public partial class MainWindow : Window
 {
-    private const int PageSize = 200;
+    private const int PageSize = 200, NamesShown = 20;
     private const string LastLook = "last look";
     /// <summary>How long a message is open before it counts as read, so moving down the list doesn't mark everything.</summary>
     private static readonly TimeSpan ReadAfter = TimeSpan.FromSeconds(1);
@@ -295,9 +296,9 @@ public partial class MainWindow : Window
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
         (_open, _shown, _pictures) = (message, null, false);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
-        (ReadFrom.Text, ReadAddress.Text, ReadInitials.Text) = (message.Sender, "", Initials(message.Sender));
+        (ReadFrom.Text, ReadFrom.ToolTip) = (message.Sender, null);
         ReadDate.Text = When(message.Date.LocalDateTime);
-        ReadTo.Text = "";
+        ReadTo.Inlines.Clear();
         Files.ItemsSource = null;
         PicturesBar.Visibility = Visibility.Collapsed;
         Start.Visibility = Visibility.Collapsed;
@@ -312,11 +313,28 @@ public partial class MainWindow : Window
     private static string When(DateTime date) =>
         (date.Date == DateTime.Today ? "Today " : date.Date == DateTime.Today.AddDays(-1) ? "Yesterday " : date.ToString("D", CultureInfo.CurrentCulture) + " ") + date.ToString("t", CultureInfo.CurrentCulture);
 
-    /// <summary>The first letters of the first and last name. Sent mail is listed as "To" someone.</summary>
-    private static string Initials(string sender)
+    /// <summary>Lists people by name. Pointing at a name shows the address.</summary>
+    private void AddPeople(string label, IReadOnlyList<Person> people)
     {
-        var names = (sender.StartsWith("To ", StringComparison.Ordinal) ? sender[3..] : sender).Split(',')[0].Split(' ').Where(n => n != "" && char.IsLetterOrDigit(n[0])).ToList();
-        return (names.Count == 0 ? "" : names.Count == 1 ? names[0][..1] : names[0][..1] + names[^1][..1]).ToUpperInvariant();
+        if (people.Count == 0) return;
+        if (ReadTo.Inlines.Count > 0) ReadTo.Inlines.Add(new LineBreak());
+        ReadTo.Inlines.Add(label + " ");
+        for (var i = 0; i < Math.Min(people.Count, NamesShown); i++)
+        {
+            if (i > 0) ReadTo.Inlines.Add(", ");
+            ReadTo.Inlines.Add(new Run(people[i].Name) { ToolTip = About(people[i]) });
+        }
+        if (people.Count > NamesShown)
+            ReadTo.Inlines.Add(new Run($" and {people.Count - NamesShown} more") { ToolTip = string.Join("\n", people.Skip(NamesShown).Select(p => p.Name)) });
+    }
+
+    private static string About(Person person) => person.Address == "" ? person.Name + "\nNo email address on this message" : person.Name == person.Address ? person.Address : person.Name + "\n" + person.Address;
+
+    /// <summary>Fills in names for people known only by address.</summary>
+    private IReadOnlyList<Person> WithNames(IReadOnlyList<Person> people)
+    {
+        var names = _store.NamesOf(people.Where(p => p.Name == "" || p.Name.Contains('@')).Select(p => p.Address));
+        return people.Select(p => p.Name == "" || p.Name.Contains('@') ? p with { Name = names.GetValueOrDefault(p.Address, p.Address) } : p).ToList();
     }
 
     private async Task ShowOpenAsync()
@@ -338,9 +356,13 @@ public partial class MainWindow : Window
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;
+        var (to, cc) = await Task.Run(() => (WithNames(MessageParser.Names(content.To)), WithNames(MessageParser.Names(content.Cc))));
+        if (unid != _open?.Unid) return;
         _shown = content;
-        if (Home != Folder.Sent && content.FromAddress != "" && OutgoingMail.BareAddress(content.FromAddress) is var address && address != ReadFrom.Text) ReadAddress.Text = address;
-        ReadTo.Text = (content.To == "" ? "" : "To " + content.To) + (content.Cc == "" ? "" : ", cc " + content.Cc);
+        if (Home != Folder.Sent && MessageParser.Names(content.FromAddress).FirstOrDefault() is { } sender) ReadFrom.ToolTip = About(sender with { Name = _open.Sender });
+        ReadTo.Inlines.Clear();
+        AddPeople("To", to);
+        AddPeople("Cc", cc);
         Files.ItemsSource = content.Attachments;
         ShowPage();
         if (MessageParser.LacksPictures(content)) await FetchPicturesAsync(unid, content);

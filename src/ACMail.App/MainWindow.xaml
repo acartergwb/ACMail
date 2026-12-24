@@ -46,10 +46,12 @@
   </Window.Resources>
   <Window.InputBindings>
     <KeyBinding Key="K" Modifiers="Control" Command="ApplicationCommands.Find"/>
+    <KeyBinding Key="F5" Command="NavigationCommands.Refresh"/>
     <KeyBinding Key="N" Modifiers="Control" Command="ApplicationCommands.New"/>
   </Window.InputBindings>
   <Window.CommandBindings>
     <CommandBinding Command="ApplicationCommands.Find" Executed="OnFind"/>
+    <CommandBinding Command="NavigationCommands.Refresh" Executed="OnRefresh"/>
     <CommandBinding Command="ApplicationCommands.New" Executed="OnNew"/>
     <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
   </Window.CommandBindings>
@@ -72,6 +74,9 @@
       </DockPanel>
       <DockPanel x:Name="SettingsRow" DockPanel.Dock="Bottom" Margin="10,8,2,0">
         <Button x:Name="SettingsButton" DockPanel.Dock="Right" Click="OnSettings" ToolTip="Settings" AutomationProperties.Name="Settings" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}"><local:Icon Data="{StaticResource IconSettings}"/></Button>
+        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="OnRefresh" ToolTip="Check for mail now (F5)" AutomationProperties.Name="Check for mail now" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}">
+          <local:Icon x:Name="RefreshIcon" Data="{StaticResource IconRefresh}" RenderTransformOrigin=".5,.5"><local:Icon.RenderTransform><RotateTransform/></local:Icon.RenderTransform></local:Icon>
+        </Button>
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <Button x:Name="UpdateButton" DockPanel.Dock="Bottom" Content="Restart to update" Click="OnUpdate" Style="{StaticResource Outlined}" BorderBrush="{DynamicResource Accent}" Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
@@ -164,7 +169,7 @@
       <Button x:Name="ForwardButton" Click="OnForward" ToolTip="F" AutomationProperties.Name="Forward" Style="{StaticResource Flat}"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconForward}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Forward"/></StackPanel></Button>
       <Button x:Name="PutBackButton" Content="Put back" Click="OnPutBack" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Padding="14,0"/>
       <Button x:Name="DeleteButton" Click="OnDelete" ToolTip="Delete (Del)" AutomationProperties.Name="Delete" Style="{StaticResource IconOnly}" DockPanel.Dock="Right"><local:Icon Data="{StaticResource IconTrash}"/></Button>
-      <Button x:Name="UnreadButton" Click="OnToggleUnread" ToolTip="Mark unread (U)" AutomationProperties.Name="Mark unread" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon Data="{StaticResource IconUnread}"/></Button>
+      <Button x:Name="UnreadButton" Click="OnToggleUnread" ToolTip="Mark unread (U)" AutomationProperties.Name="Mark unread" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="UnreadIcon" Data="{StaticResource IconUnread}"/></Button>
       <Button x:Name="MoveButton" Click="OnMove" ToolTip="Move (M)" AutomationProperties.Name="Move" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon Data="{StaticResource IconMove}"/></Button>
       <Button x:Name="FlagButton" Click="OnToggleFlag" ToolTip="Flag (S)" AutomationProperties.Name="Flag" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="FlagIcon" Data="{StaticResource IconFlagged}"/></Button>
     </DockPanel>

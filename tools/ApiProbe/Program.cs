@@ -1,7 +1,7 @@
 // Checks which Domino REST API mail calls a server supports, and how fast they are.
 // The password is typed here, kept in memory and never written or shown. The results file
 // holds statuses, timings, counts and field names, not mail content.
-// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing | --new-folder]
+// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing | --folders-pictures-people]
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -33,7 +33,8 @@ var password = ReadHidden();
 Console.WriteLine();
 
 var login = await Call("sign in", HttpMethod.Post, "api/v1/auth", new JsonObject { ["username"] = user, ["password"] = password });
-if (!args.Contains("--writing") && !args.Contains("--new-folder")) password = "";
+var later = args.Contains("--folders-pictures-people");
+if (!args.Contains("--writing") && !later) password = "";
 if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 {
     Console.WriteLine("Sign-in failed. Nothing else was tried.");
@@ -42,9 +43,9 @@ if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
 const string Pim = "api/pim-v1/";
-if (args.Contains("--writing") || args.Contains("--new-folder"))
+if (args.Contains("--writing") || later)
 {
-    try { await (args.Contains("--writing") ? Writing() : NewFolder()); }
+    try { if (!later) await Writing(); else { await People(); await Pictures(); await NewFolder(); } }
     catch (DominoException e) { Note("stopped", e.Message); }
     Save();
     Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
@@ -112,6 +113,81 @@ await ChangeOneMessage();
 Save();
 Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
 return 0;
+
+// How the company directory can be read. Reports names of views and fields, never what is in them.
+async Task People()
+{
+    var signIn = await Call("sign in for the directory", HttpMethod.Post, "api/v1/auth", new JsonObject { ["username"] = user, ["password"] = password, ["scope"] = "directory" });
+    if (signIn.Json?["bearer"]?.ToString() is not { } directory) return;
+    var mail = http.DefaultRequestHeaders.Authorization;
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", directory);
+    var views = await Call("directory views", HttpMethod.Get, "api/v1/lists?dataSource=directory", null);
+    foreach (var name in Rows(views).OfType<JsonObject>().Select(v => (v["alias"] as JsonArray)?.FirstOrDefault()?.ToString() ?? v["name"]?.ToString()).Take(40)) Note("view", name ?? "");
+    foreach (var name in new[] { "People", "($VIMPeople)", "($Users)", "($PeopleGroupsFlat)", "($VIMPeopleByLastName)" })
+    {
+        var view = await Call("directory view " + name, HttpMethod.Get, $"api/v1/lists/{Uri.EscapeDataString(name)}?dataSource=directory&count=5&documents=false", null);
+        Kinds(view);
+    }
+    foreach (var query in new[] { "Form = 'Person' and LastName >= 'S' and LastName < 'T'", "Form = 'Person' and InternetAddress >= 's' and InternetAddress < 't'" })
+        Kinds(await Call("directory search", HttpMethod.Post, "api/v1/query?dataSource=directory&action=execute&count=5", new JsonObject { ["query"] = query, ["mode"] = "default", ["count"] = 5 }));
+    http.DefaultRequestHeaders.Authorization = mail;
+
+    void Kinds(Reply reply)
+    {
+        foreach (var column in Rows(reply).OfType<JsonObject>().SelectMany(o => o).GroupBy(p => p.Key))
+            Note("  " + column.Key, string.Join(" ", column.Select(p => p.Value?.ToString() ?? "").Select(v => v == "" ? "empty" : v.Contains('@') ? "address" : v.StartsWith("CN=") ? "notes name" : v.Contains(", ") ? "last, first" : v.Contains(' ') ? "words" : "word").Distinct()));
+    }
+}
+
+// How pictures inside messages come back. Reports the shape of each address, with letters and digits blanked out.
+async Task Pictures()
+{
+    var shapes = new Dictionary<string, int>();
+    var tried = 0;
+    foreach (var id in Ids(await Get("inbox, newest 80", "inbox?count=80&column=$70&direction=des")))
+    {
+        if ((await Quiet("message/" + id)).Json is not JsonObject document) continue;
+        var body = document["Body"] is JsonObject wrapped ? wrapped["content"]?.ToString() ?? "" : document["Body"]?.ToString() ?? "";
+        var kind = Regex.IsMatch(body, "^--.+\r?\n[A-Za-z-]+:", RegexOptions.Multiline) ? "raw MIME" : Regex.IsMatch(body, "<[a-z!/]", RegexOptions.IgnoreCase) ? "HTML" : "text";
+        kind += document["INetFrom"] == null && document["From"] == null ? ", from outside" : ", from Notes";
+        var found = Shapes(body).ToList();
+        foreach (var shape in found.Append("(any)")) shapes[$"{kind}: {shape}"] = shapes.GetValueOrDefault($"{kind}: {shape}") + 1;
+        if (tried >= 10 || !found.Any(s => !s.StartsWith("http")) && !(kind.StartsWith("text") && kind.EndsWith("outside"))) continue;
+        tried++;
+        var raw = await Quiet($"message/{id}/mime", "text/plain");
+        Note("its MIME", $"{kind} -> status {raw.Status}, {raw.Text.Length / 1000} KB, pictures {Regex.Matches(raw.Text, "^Content-Type: *image/", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count}, with ids {Regex.Matches(raw.Text, "^Content-ID:", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count}");
+        var parsed = raw.Text == "" ? null : MessageParser.FromMime(Encoding.Latin1.GetBytes(raw.Text));
+        Note("  ACMail would show", parsed == null ? "nothing" : string.Join(" ", Shapes(parsed.Html).GroupBy(s => s).Select(g => $"{g.Key} x{g.Count()}")));
+        var page = await Quiet($"message/{id}/body", "text/html");
+        Note("its body call", $"status {page.Status}, " + string.Join(" ", Shapes(page.Text).GroupBy(s => s).Select(g => $"{g.Key} x{g.Count()}")));
+    }
+    foreach (var (shape, count) in shapes.OrderBy(s => s.Key)) Note(shape, count);
+
+    static IEnumerable<string> Shapes(string html) => Regex.Matches(html, "<img\\b[^>]*?\\bsrc\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase).Select(m => Shape(m.Groups[1].Value));
+
+    static string Shape(string address)
+    {
+        if (address.StartsWith("data:")) return address.Split(';')[0];
+        if (address.StartsWith("http")) return "http";
+        var known = new HashSet<string>(["cid", "FILE", "Body", "body", "FieldElemFormat", "OpenElement", "gif", "jpg", "jpeg", "png", "nsf", "api", "v1", "attachments"]);
+        return Regex.Replace(address, "[A-Za-z]+|[0-9]+", m => known.Contains(m.Value) ? m.Value : char.IsDigit(m.Value[0]) ? "9" : "a");
+    }
+}
+
+async Task<Reply> Quiet(string path, string accept = "application/json")
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, Pim + path);
+    request.Headers.Accept.ParseAdd(accept);
+    try
+    {
+        using var response = await http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        JsonNode? json = null;
+        if (accept == "application/json") try { json = JsonNode.Parse(text); } catch (JsonException) { }
+        return new Reply((int)response.StatusCode, 0, text, json);
+    }
+    catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return new Reply(0, 0, "", null); }
+}
 
 // Makes one empty folder with ACMail's own code, looks at it, and removes it again.
 async Task NewFolder()

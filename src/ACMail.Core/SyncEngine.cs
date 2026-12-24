@@ -19,6 +19,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1);
 
+    private readonly SemaphoreSlim _askedFor = new(0);
     private DateTime _lastCompare = DateTime.MinValue;
     // Counts the person's own changes. A list that was asked for before a change, or during
     // one, is out of date by the time it arrives and would undo the change on screen.
@@ -26,6 +27,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
+
+    /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
+    public void Refresh()
+    {
+        _lastCompare = DateTime.MinValue;
+        Report(SyncState.Working, "Syncing...");
+        if (_askedFor.CurrentCount == 0) _askedFor.Release();
+    }
 
     /// <summary>Runs until cancelled, or until Domino rejects the password.</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -43,7 +52,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 if (e.Problem == DominoProblem.WrongPassword) { Report(SyncState.NeedsSignIn, e.Message); return; }
                 Report(SyncState.Offline, e.Message);
             }
-            try { await Task.Delay(CheckEvery, ct); }
+            try { await _askedFor.WaitAsync(CheckEvery, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -56,7 +65,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
-            Report(SyncState.Working, store.Count(Folder.Inbox) <= NewestCount ? "Getting your mail list" : "Checking for changes");
+            Report(SyncState.Working, "Syncing...");
             var timer = Stopwatch.StartNew();
             before = Volatile.Read(ref _changes);
             var inbox = await WholeInboxAsync(ct);
@@ -163,7 +172,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         int done = 0, failed = 0;
         while (store.WithoutBody(RecentBodies, BodyBatch, includeUnread) is { Count: > 0 } batch)
         {
-            Report(SyncState.Working, done == 0 ? "Getting messages" : $"Getting messages, {done:N0} so far");
+            Report(SyncState.Working, "Syncing...");
             await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (unid, token) =>
             {
                 try

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using ACMail.Core;
 using Microsoft.Web.WebView2.Core;
@@ -62,7 +63,7 @@ public partial class MainWindow : Window
         _sync = new SyncEngine(domino, _store, data.Log);
         _view = new MessageView(Browser, data.BrowserFolder);
         _outbox = new Outbox(domino, _store, account.Email);
-        _sendTimer.Tick += OnSendTick;
+        _sendTimer.Tick += (_, _) => SendNow();
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;
 
         Messages.ItemsSource = _rows;
@@ -145,9 +146,28 @@ public partial class MainWindow : Window
         if (_closing.IsCancellationRequested) return;
         if (status.State == SyncState.NeedsSignIn) { _leaving = true; ((App)Application.Current).ShowSetup(_account, status.Text); return; }
         _synced |= status.State == SyncState.UpToDate;
+        ShowWorking(status.State == SyncState.Working);
         Status.Text = status.Text;
         Status.SetResourceReference(ForegroundProperty, status.State == SyncState.Offline ? "Warn" : "Second");
         ShowListNote();
+    }
+
+    private void ShowWorking(bool working)
+    {
+        if (working == !RefreshButton.IsEnabled) return;
+        RefreshButton.IsEnabled = !working;
+        RefreshIcon.Data = (Geometry)FindResource(working ? "IconWorking" : "IconRefresh");
+        // Windows has a setting for people who don't want things moving.
+        var turning = working && SystemParameters.ClientAreaAnimation ? new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = RepeatBehavior.Forever } : null;
+        RefreshIcon.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, turning);
+    }
+
+    private async void OnRefresh(object sender, RoutedEventArgs e)
+    {
+        if (!RefreshButton.IsEnabled) return;
+        _sync.Refresh();
+        // The inbox and drafts are part of every full check. Another list on show is fetched here.
+        if (IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
     }
 
     // ---- lists
@@ -372,6 +392,7 @@ public partial class MainWindow : Window
         UnreadButton.Visibility = MoveButton.Visibility = When(!trash && home != Folder.Sent && home != Folder.Drafts);
         FlagIcon.Filled = _open is { Flagged: true };
         FlagButton.SetResourceReference(ForegroundProperty, FlagIcon.Filled ? "Flag" : "Text");
+        UnreadIcon.Data = (Geometry)FindResource(_open is { Unread: true } ? "IconRead" : "IconUnread");
         Name(UnreadButton, _open is { Unread: true } ? "Mark read" : "Mark unread", "U");
         Name(FlagButton, FlagIcon.Filled ? "Remove flag" : "Flag", "S");
 
@@ -473,7 +494,9 @@ public partial class MainWindow : Window
         // Only there to be read. Turning it off would make it too faint.
         (who.IsHitTestVisible, who.Focusable) = (false, false);
         who.SetResourceReference(ForegroundProperty, "Second");
-        ShowMenu(SettingsRow, (menu, row) => new(0, -menu.Height), [who, new Separator(), Item("Signature", null, () => EditSignature(_compose)), Item("Sign out", null, SignOut)]);
+        var signOut = Item("Sign out", null, SignOut);
+        signOut.SetResourceReference(ForegroundProperty, "Bad");
+        ShowMenu(SettingsRow, (menu, row) => new(0, -menu.Height), [who, new Separator(), Item("Signature", null, () => EditSignature(_compose)), signOut]);
     }
 
     private async Task DeleteAsync()

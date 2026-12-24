@@ -42,19 +42,27 @@ database, and a background sync keeps that database current.
 
 1. Launch: draw the list from SQLite, then sync.
 2. Sync: ask for the newest page of the inbox, compare UNIDs, fetch what is missing.
-3. Bodies: fetch the newest first, then the rest of the mailbox in the background, five at
-   a time, so opening a message is a local read.
+3. Bodies: fetch the newest first, then the rest of the mailbox in the background, three
+   at a time to go easy on the server, so opening a message is a local read.
 4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
    when offline, and put it back with a message if Domino refuses.
 5. Search: SQLite full-text index over subject, people and body.
 
-Targets, to be measured and not yet proven:
+Measured with 3,700 messages:
 
-| Action | Target |
-|---|---|
-| Launch to a usable list | under 1 second |
-| Open a synced message | under 50 ms |
-| Search results while typing | under 50 ms |
+| Action | Target | Now |
+|---|---|---|
+| Launch to a usable list | under 1 second | 1.5 to 2.5 seconds. **Missed** |
+| Open a synced message | under 50 ms | 3 ms to read it |
+| Search results while typing | under 50 ms | 3 ms to find them |
+
+Nearly all of the launch time is .NET and WPF starting. Opening the encrypted mail and
+filling the list takes about 60 ms. Compiling ahead of time (ReadyToRun) did not help.
+Staying open in the notification area would make opening it feel instant.
+
+If downloading a message marked it read on Domino, a background copy would wipe out every
+unread mark. So the first sync fetches one unread message, checks it is still unread, and
+only then downloads other unread mail.
 
 ## Stack
 
@@ -63,7 +71,7 @@ Targets, to be measured and not yet proven:
 | Runtime | .NET 10, self-contained win-x64 | Nothing to install first |
 | UI | WPF | Mail needs long virtualized lists, wrapping text and themes, which WPF has built in |
 | Message body | WebView2, scripts off, no network | Mail is HTML. The runtime is already on Windows 11 |
-| Local store | SQLite through Microsoft.Data.Sqlite | One file, full-text search included |
+| Local store | SQLite through Microsoft.Data.Sqlite, with SQLite3 Multiple Ciphers | One encrypted file, full-text search included |
 | MIME | MimeKit | Building MIME by hand is where mail apps get addresses and encodings wrong |
 | Password | Windows Credential Manager | Encrypted per Windows user, and never in a file |
 | Updates | Velopack and GitHub Releases | Small delta updates, no server to run |
@@ -132,8 +140,9 @@ The repo is public, so the app reads releases without signing in and carries no 
 - The password goes only to the address the person entered, over HTTPS with certificate
   checks on. Redirects to another host are refused.
 - The token and message content are never logged.
-- The local database holds private mail. Encrypt it with a key protected by Windows
-  (DPAPI), and delete it on sign-out.
+- The local database holds private mail. It is encrypted with a key protected by Windows
+  (DPAPI), and signing out deletes it.
+- A password Domino rejects is sent once, not retried, so it cannot lock the account.
 - Message HTML is untrusted: sanitized, scripts off, no remote content, and links open in
   the default browser.
 - Attachments are saved with the Windows "from the internet" mark, and never opened
@@ -142,7 +151,8 @@ The repo is public, so the app reads releases without signing in and carries no 
 
 ## Order of work
 
-1. Core: first-launch setup, sign in, sync, local store.
-2. Reading: list, message, search.
+1. Done: first-launch setup, sign in, inbox sync, encrypted local store, and a plain window
+   with a list, search and message text.
+2. Reading: the full screen from the mockups, with formatted mail, sent mail and folders.
 3. Writing: reply, new message, attachments, undo send. Test non-ASCII text through MIME first.
 4. Installer and updates.

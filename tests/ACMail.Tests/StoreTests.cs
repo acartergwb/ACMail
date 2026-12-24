@@ -1,0 +1,119 @@
+using System.Security.Cryptography;
+using System.Text;
+using ACMail.Core;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace ACMail.Tests;
+
+public sealed class StoreTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("acmail-test-").FullName;
+    private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
+    private string File_ => Path.Combine(_folder, "mail.db");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_folder, true);
+    }
+
+    private static InboxEntry Entry(int n, string subject = "Hello", bool unread = false) =>
+        new(n.ToString("X32"), subject, "Dana Ruiz", DateTimeOffset.UnixEpoch.AddDays(n), "Preview", unread);
+    private static MessageContent Content(string text) => new("Dana Ruiz", "sam@company.example", "", "<1@company.example>", "", text, ["report.pdf"]);
+
+    [Fact]
+    public void Nothing_readable_reaches_the_disk()
+    {
+        var store = new MailStore(File_, _key);
+        store.Save([Entry(1, "Zebra crossing")]);
+        store.SaveContent(Entry(1).Unid, Content("Walrus sighting"));
+        SqliteConnection.ClearAllPools();
+        foreach (var file in Directory.GetFiles(_folder))
+        {
+            var raw = Encoding.UTF8.GetString(File.ReadAllBytes(file));
+            Assert.DoesNotContain("SQLite format", raw);
+            Assert.DoesNotContain("Zebra", raw, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("walrus", raw, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Throws<SqliteException>(() => new MailStore(File_, RandomNumberGenerator.GetBytes(32)));
+        SqliteConnection.ClearAllPools();
+        Assert.Equal("Walrus sighting", new MailStore(File_, _key).Content(Entry(1).Unid)!.Text);
+    }
+
+    [Fact]
+    public void Lists_newest_first_in_pages()
+    {
+        var store = new MailStore(File_, _key);
+        store.Save(Enumerable.Range(1, 30).Select(n => Entry(n)));
+        Assert.Equal([Entry(20).Unid, Entry(19).Unid], store.List(10, 2).Select(m => m.Unid));
+    }
+
+    [Fact]
+    public void Reports_only_real_changes()
+    {
+        var store = new MailStore(File_, _key);
+        Assert.True(store.Save([Entry(1, unread: true)]));
+        Assert.False(store.Save([Entry(1, unread: true)]));
+        Assert.True(store.Save([Entry(1)]));
+        Assert.False(store.List(0, 10)[0].Unread);
+    }
+
+    [Fact]
+    public void Replace_drops_what_left_the_inbox_and_keeps_bodies()
+    {
+        var store = new MailStore(File_, _key);
+        store.Save([Entry(1, "Apple"), Entry(2, "Banana")]);
+        store.SaveContent(Entry(2).Unid, Content("kept"));
+        Assert.True(store.Replace([Entry(2, "Banana"), Entry(3, "Cherry")]));
+        Assert.Equal([Entry(3).Unid, Entry(2).Unid], store.List(0, 10).Select(m => m.Unid));
+        Assert.Equal("kept", store.Content(Entry(2).Unid)!.Text);
+        Assert.Empty(store.Search("apple", 0, 10));
+    }
+
+    [Fact]
+    public void Finds_words_in_subject_people_body_and_files()
+    {
+        var store = new MailStore(File_, _key);
+        store.Save([Entry(1, "Printer"), Entry(2, "Lunch")]);
+        Assert.Single(store.Search("print", 0, 10));
+        store.SaveContent(Entry(2).Unid, Content("Meet at the harbor"));
+        foreach (var typed in new[] { "harb", "lunch meet", "report.pdf", "sam@company" }) Assert.Equal(Entry(2).Unid, Assert.Single(store.Search(typed, 0, 10)).Unid);
+        Assert.Equal(2, store.Search("dana", 0, 10).Count);
+        foreach (var typed in new[] { "\"", "* OR", "NEAR(", "a\" OR \"b", "-", "'; DROP TABLE message;" }) store.Search(typed, 0, 10);
+        Assert.Equal(2, store.Count());
+    }
+
+    [Fact]
+    public void A_damaged_or_foreign_copy_is_replaced_with_an_empty_one()
+    {
+        var data = new DataFolder(_folder);
+        data.OpenMail().Save([Entry(1)]);
+        Assert.Equal(1, data.OpenMail().Count());
+        SqliteConnection.ClearAllPools();
+        File.WriteAllBytes(Path.Combine(_folder, "mail.key"), [1, 2, 3]);
+        Assert.Equal(0, data.OpenMail().Count());
+        SqliteConnection.ClearAllPools();
+        File.WriteAllBytes(File_, RandomNumberGenerator.GetBytes(8192));
+        Assert.Equal(0, data.OpenMail().Count());
+    }
+
+    [Fact]
+    public void Password_is_kept_by_windows_and_removed_on_sign_out()
+    {
+        var data = new DataFolder(_folder);
+        var account = new Account($"https://{Guid.NewGuid():N}.example", "sam", "sam@company.example");
+        try
+        {
+            data.SaveAccount(account);
+            PasswordStore.Save(account, "p\u00e4ss word");
+            Assert.Equal("p\u00e4ss word", PasswordStore.Read(account));
+            Assert.Null(PasswordStore.Read(account with { User = "lee" }));
+            data.OpenMail();
+        }
+        finally { data.SignOut(account); }
+        Assert.Null(PasswordStore.Read(account));
+        Assert.Null(data.LoadAccount());
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+}

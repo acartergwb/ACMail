@@ -1,0 +1,147 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace ACMail.Core;
+
+/// <summary>Who is signed in and where. Nothing here is secret, and there is no default server.</summary>
+public sealed record Account(string Server, string User, string Email);
+
+/// <summary>
+/// The files ACMail keeps for one Windows user, outside the install folder so updates never
+/// touch them. The password is in Windows Credential Manager, not here.
+/// </summary>
+public sealed class DataFolder
+{
+    private readonly string _path;
+
+    public DataFolder(string? path = null)
+    {
+        _path = path ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ACMail.Data");
+        Directory.CreateDirectory(_path);
+    }
+
+    private string SettingsFile => Path.Combine(_path, "settings.json");
+    private string KeyFile => Path.Combine(_path, "mail.key");
+    private string LogFile => Path.Combine(_path, "log.txt");
+    public string MailFile => Path.Combine(_path, "mail.db");
+
+    public Account? LoadAccount()
+    {
+        try { return JsonSerializer.Deserialize<Account>(File.ReadAllText(SettingsFile)); }
+        catch (Exception e) when (e is FileNotFoundException or JsonException) { return null; }
+    }
+
+    public void SaveAccount(Account account) => File.WriteAllText(SettingsFile, JsonSerializer.Serialize(account));
+
+    /// <summary>Opens the local mail. If the key or file can't be read, starts an empty copy: Domino has the originals.</summary>
+    public MailStore OpenMail()
+    {
+        try { return new MailStore(MailFile, ReadKey() ?? NewKey()); }
+        catch (Exception e) when (e is CryptographicException or Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 26 })
+        {
+            DeleteMail();
+            return new MailStore(MailFile, NewKey());
+        }
+    }
+
+    private byte[]? ReadKey() => File.Exists(KeyFile) ? ProtectedData.Unprotect(File.ReadAllBytes(KeyFile), null, DataProtectionScope.CurrentUser) : null;
+
+    private byte[] NewKey()
+    {
+        DeleteMail();
+        var key = RandomNumberGenerator.GetBytes(32);
+        File.WriteAllBytes(KeyFile, ProtectedData.Protect(key, null, DataProtectionScope.CurrentUser));
+        return key;
+    }
+
+    /// <summary>Removes the local mail and its key. Nothing on Domino changes.</summary>
+    public void DeleteMail()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        foreach (var file in new[] { KeyFile, MailFile, MailFile + "-wal", MailFile + "-shm" }) File.Delete(file);
+    }
+
+    public void SignOut(Account account)
+    {
+        PasswordStore.Delete(account);
+        DeleteMail();
+        File.Delete(SettingsFile);
+    }
+
+    /// <summary>Counts and timings only. Never mail, names, addresses or the server.</summary>
+    public void Log(string line)
+    {
+        try
+        {
+            if (new FileInfo(LogFile) is { Exists: true, Length: > 1_000_000 }) File.Delete(LogFile);
+            File.AppendAllText(LogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
+        }
+        catch (IOException) { }
+    }
+}
+
+/// <summary>The Domino password in Windows Credential Manager, encrypted for this Windows user.</summary>
+public static class PasswordStore
+{
+    private const uint Generic = 1, ThisComputer = 2;
+
+    private static string Target(Account account) => $"ACMail:{account.Server.ToLowerInvariant()}";
+
+    public static void Save(Account account, string password)
+    {
+        var bytes = Encoding.Unicode.GetBytes(password);
+        var blob = Marshal.AllocHGlobal(Math.Max(bytes.Length, 1));
+        try
+        {
+            Marshal.Copy(bytes, 0, blob, bytes.Length);
+            var credential = new Credential { Type = Generic, TargetName = Target(account), UserName = account.User, BlobSize = (uint)bytes.Length, Blob = blob, Persist = ThisComputer };
+            if (!CredWrite(ref credential, 0)) throw new Win32Exception();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            Marshal.Copy(new byte[bytes.Length], 0, blob, bytes.Length);
+            Marshal.FreeHGlobal(blob);
+        }
+    }
+
+    public static string? Read(Account account)
+    {
+        if (!CredRead(Target(account), Generic, 0, out var pointer)) return null;
+        try
+        {
+            var credential = Marshal.PtrToStructure<Credential>(pointer);
+            return credential.UserName == account.User ? Marshal.PtrToStringUni(credential.Blob, (int)credential.BlobSize / 2) : null;
+        }
+        finally { CredFree(pointer); }
+    }
+
+    public static void Delete(Account account) => CredDelete(Target(account), Generic, 0);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Credential
+    {
+        public uint Flags, Type;
+        public string TargetName;
+        public string? Comment;
+        public long LastWritten;
+        public uint BlobSize;
+        public IntPtr Blob;
+        public uint Persist, AttributeCount;
+        public IntPtr Attributes;
+        public string? TargetAlias;
+        public string UserName;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CredWriteW")]
+    private static extern bool CredWrite(ref Credential credential, uint flags);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CredReadW")]
+    private static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CredDeleteW")]
+    private static extern bool CredDelete(string target, uint type, uint flags);
+    [DllImport("advapi32.dll")]
+    private static extern void CredFree(IntPtr credential);
+}

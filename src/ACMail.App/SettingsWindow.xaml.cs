@@ -85,7 +85,7 @@ public partial class SettingsWindow : Window
                 Choice("Theme", "", now.Theme, (p, v) => p with { Theme = v }, ("Match Windows", Theme.Windows), ("Light", Theme.Light), ("Dark", Theme.Dark));
                 Choice("Message text size", "", now.TextSize, (p, v) => p with { TextSize = v }, ("Small", TextSize.Small), ("Normal", TextSize.Normal), ("Large", TextSize.Large));
                 Choice("Mail list", "Compact hides the preview line, so more messages fit.", now.CompactList, (p, v) => p with { CompactList = v }, ("Comfortable", false), ("Compact", true));
-                Switch("Keep running when I close the window", "ACMail stays by the clock. It opens at once and can tell you about new mail.", now.KeepRunning, (p, v) => p with { KeepRunning = v });
+                Switch("Keep running when I close the window", "ACMail runs in the background, in the system tray, so it can tell you about new mail.", now.KeepRunning, (p, v) => p with { KeepRunning = v });
                 AddSwitch("Start when I sign in to Windows", "", Startup.IsOn, on => Startup.IsOn = on);
                 break;
             case "Reading":

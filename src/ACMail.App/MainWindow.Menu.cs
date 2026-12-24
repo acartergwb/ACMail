@@ -6,22 +6,22 @@ using ACMail.Core;
 
 namespace ACMail.App;
 
-/// <summary>The menu on a message in the list, from the right mouse button or the menu key.</summary>
+/// <summary>The menus on a message in the list and on a folder, from the right mouse button or the menu key.</summary>
 public partial class MainWindow
 {
-    /// <summary>Left to itself, the list would select the message, which opens it.</summary>
+    /// <summary>Left to itself, the list would select the row, which opens it.</summary>
     private void OnRowRightDown(object sender, MouseButtonEventArgs e)
     {
         // The focus stays where it is as well, since a row that gets it can open too.
-        e.Handled = RowOf(e.OriginalSource) != null;
+        e.Handled = RowOf(sender, e.OriginalSource) != null;
     }
 
-    private ListBoxItem? RowOf(object source) => source is DependencyObject part ? ItemsControl.ContainerFromElement(Messages, part) as ListBoxItem : null;
+    private static ListBoxItem? RowOf(object list, object source) => source is DependencyObject part ? ItemsControl.ContainerFromElement((ListBox)list, part) as ListBoxItem : null;
 
     private void OnRowMenu(object sender, ContextMenuEventArgs e)
     {
         e.Handled = true;
-        if (RowOf(e.OriginalSource) is not { DataContext: MailRow { Message: var message } } row) return;
+        if (RowOf(sender, e.OriginalSource) is not { DataContext: MailRow { Message: var message } } row) return;
         var among = _picked.Contains(message.Unid);
         List<object> items = [.. among ? ForMany(Picked, Listed) : ForOne(message)];
         // Above Delete, which stays last.
@@ -31,13 +31,67 @@ public partial class MainWindow
             Choice(among ? "Deselect" : "Select", "", "", () => PickOneAsync(message, !among)),
             Choice("Select all", "", "Ctrl+A", PickAllAsync)
         ]);
+        OpenMenu(row, items, e);
+    }
+
+    private static void OpenMenu(ListBoxItem row, IEnumerable<object> items, ContextMenuEventArgs e)
+    {
         var menu = new ContextMenu { ItemsSource = items, FontSize = 14, PlacementTarget = row, Placement = e.CursorLeft < 0 ? PlacementMode.Bottom : PlacementMode.MousePoint };
         menu.SetResourceReference(BackgroundProperty, "Raised");
         menu.SetResourceReference(BorderBrushProperty, "Line");
-        // Outlined while the menu is open, since it may not be the message on show.
+        // Outlined while the menu is open, since it may not be the one on show.
         row.Tag = "menu";
         menu.Closed += (_, _) => row.Tag = null;
         menu.IsOpen = true;
+    }
+
+    private void OnFolderMenu(object sender, ContextMenuEventArgs e)
+    {
+        e.Handled = true;
+        if (RowOf(sender, e.OriginalSource) is not { DataContext: FolderRow { Folder: var folder } } row || folder.Id == _deleting) return;
+        OpenMenu(row,
+        [
+            Choice("Rename", "Write", "", () => RenameFolderAsync(folder)),
+            new Separator(),
+            Choice("Delete", "Trash", "", () => DeleteFolderAsync(folder))
+        ], e);
+    }
+
+    /// <summary>The folder that is being deleted, which can take a while when it holds a lot.</summary>
+    private string? _deleting;
+
+    private async Task RenameFolderAsync(Folder folder)
+    {
+        CloseMenu();
+        Folder? renamed = null;
+        new FolderNameWindow(this, "Rename folder", "Rename", folder.Name, async name =>
+        {
+            if (name == folder.Name) return null;
+            if (SyncEngine.FolderNameProblem(name, SyncEngine.Folders(_store).Where(f => f.Id != folder.Id)) is { } problem) return problem;
+            try { renamed = await Task.Run(() => _sync.RenameFolderAsync(folder, name, _closing.Token)); return null; }
+            catch (OperationCanceledException) { return null; }
+            catch (DominoException e) { return "The folder was not renamed. " + e.Message; }
+        }).ShowDialog();
+        if (renamed == null) return;
+        if (_folder.Id == folder.Id) _folder = renamed;
+        ShowToast($"Renamed to {renamed.Name}", null);
+        await ReloadAsync();
+    }
+
+    private async Task DeleteFolderAsync(Folder folder)
+    {
+        CloseMenu();
+        if (_deleting != null || !ConfirmWindow.Ask(this, $"Delete the folder {folder.Name}?", "Any mail in it moves to your inbox.", "Delete")) return;
+        _deleting = folder.Id;
+        ShowToast($"Deleting {folder.Name}...", null, TimeSpan.FromMinutes(10));
+        var deleted = await TryAsync(() => Task.Run(() => _sync.DeleteFolderAsync(folder, _closing.Token)), "The folder was not deleted.");
+        _deleting = null;
+        if (!deleted) { HideToast(); return; }
+        ShowToast($"{folder.Name} deleted", null);
+        if (_folder.Id != folder.Id) return;
+        _folder = Folder.Inbox;
+        CloseMessage();
+        await ReloadAsync();
     }
 
     private List<object> ForOne(StoredMessage message)

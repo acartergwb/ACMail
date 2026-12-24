@@ -133,9 +133,12 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     private async Task FetchFoldersAsync(CancellationToken ct)
     {
+        var before = Volatile.Read(ref _changes);
         var (inboxId, own) = await domino.FoldersAsync(ct);
+        // Asked again at the next check, since this list may be from before a folder was renamed or deleted.
+        if (!IsCurrent(before)) { _lastCompare = DateTime.MinValue; return; }
         store.SetFact(InboxId, inboxId);
-        store.SetFact(FolderList, JsonSerializer.Serialize(own));
+        SaveFolders(own);
     }
 
     /// <summary>Why a folder can't have this name, or null when it can.</summary>
@@ -150,11 +153,66 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public async Task<Folder?> CreateFolderAsync(string name, CancellationToken ct)
     {
         await domino.CreateFolderAsync(name, ct);
+        return await ListedAsync(name, ct);
+    }
+
+    /// <summary>Renames a folder on Domino, and returns it as Domino now lists it.</summary>
+    public async Task<Folder> RenameFolderAsync(Folder folder, string name, CancellationToken ct)
+    {
+        var renamed = folder with { Name = name };
+        await WhileChangingAsync(async () =>
+        {
+            await domino.RenameFolderAsync(folder, name, ct);
+            SaveFolders(Folders(store).Select(f => f.Id == folder.Id ? renamed : f));
+        });
+        return await ListedAsync(name, ct) ?? renamed;
+    }
+
+    /// <summary>
+    /// Moves everything in a folder to the inbox, and then deletes the folder. Domino's list is what counts,
+    /// since this computer may hold only part of it. The folder stays if any of its mail can't be moved.
+    /// </summary>
+    public async Task DeleteFolderAsync(Folder folder, CancellationToken ct)
+    {
+        var inbox = store.Fact(InboxId);
+        if (string.IsNullOrEmpty(inbox)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
+        if (await domino.HasFoldersInsideAsync(folder, ct)) throw new DominoException(DominoProblem.Refused, "It has other folders inside it. Delete those first.");
+        try
+        {
+            await WhileChangingAsync(async () =>
+            {
+                HashSet<string> moved = [];
+                while (await domino.ListAsync(folder, 0, WholeInboxCount, ct) is { Count: > 0 } mail)
+                {
+                    if (mail.Any(m => moved.Contains(m.Unid))) throw new DominoException(DominoProblem.Refused, "Some of its mail could not be moved to your inbox.");
+                    foreach (var part in mail.Chunk(DominoClient.MostAtOnce))
+                    {
+                        var unids = part.Select(m => m.Unid).ToList();
+                        await domino.MoveAsync(unids, inbox, ct);
+                        store.Add(Folder.Inbox, part);
+                        store.Move(unids, folder, Folder.Inbox);
+                        moved.UnionWith(unids);
+                    }
+                }
+                await domino.DeleteFolderAsync(folder, ct);
+                store.Replace(folder, []);
+                SaveFolders(Folders(store).Where(f => f.Id != folder.Id));
+                log($"folder deleted, {moved.Count} messages moved to the inbox");
+            });
+        }
+        finally { MailChanged?.Invoke(); }
+    }
+
+    private void SaveFolders(IEnumerable<Folder> own) => store.SetFact(FolderList, JsonSerializer.Serialize(own));
+
+    /// <summary>The folder with this name, from a new list. Null when Domino hasn't listed it yet.</summary>
+    private async Task<Folder?> ListedAsync(string name, CancellationToken ct)
+    {
         try { await FetchFoldersAsync(ct); }
         catch (DominoException e)
         {
-            // It exists, so this must not look like a failure and be tried again. The next check lists it.
-            log($"folders after making one: {e.Problem}");
+            // The change was made, so this must not look like a failure and be tried again. The next check lists it.
+            log($"folders after a change: {e.Problem}");
             _lastCompare = DateTime.MinValue;
         }
         MailChanged?.Invoke();
@@ -262,10 +320,8 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// Changes the local copy at once, then Domino, a part at a time. If Domino can't do it, the local
     /// copy is put back for the messages that Domino hasn't changed.
     /// </summary>
-    private async Task ChangeAsync(IReadOnlyList<string> unids, Action<IReadOnlyList<string>> here, Func<IReadOnlyList<string>, Task> there, Action<IReadOnlyList<string>> back)
+    private Task ChangeAsync(IReadOnlyList<string> unids, Action<IReadOnlyList<string>> here, Func<IReadOnlyList<string>, Task> there, Action<IReadOnlyList<string>> back) => WhileChangingAsync(async () =>
     {
-        Interlocked.Increment(ref _changing);
-        Interlocked.Increment(ref _changes);
         var done = 0;
         try
         {
@@ -283,6 +339,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             MailChanged?.Invoke();
             throw;
         }
+    });
+
+    /// <summary>Lists that Domino sent from before or during a change are out of date, and are not kept.</summary>
+    private async Task WhileChangingAsync(Func<Task> change)
+    {
+        Interlocked.Increment(ref _changing);
+        Interlocked.Increment(ref _changes);
+        try { await change(); }
         finally
         {
             Interlocked.Increment(ref _changes);

@@ -665,7 +665,7 @@ public partial class MainWindow : Window
     {
         CloseMenu();
         Folder? made = null;
-        new NewFolderWindow(this, async name =>
+        new FolderNameWindow(this, "New folder", "Create folder", "", async name =>
         {
             if (SyncEngine.FolderNameProblem(name, SyncEngine.Folders(_store)) is { } problem) return problem;
             try { made = await Task.Run(() => _sync.CreateFolderAsync(name, _closing.Token)); return null; }

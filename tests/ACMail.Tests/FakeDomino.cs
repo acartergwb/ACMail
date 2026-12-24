@@ -30,6 +30,10 @@ internal sealed class FakeDomino : HttpMessageHandler
     public List<string> NewFolders = [];
     public bool RefusesFolders, RefusesDirectory;
     public int DirectoryReads;
+    /// <summary>Null once the folder is deleted.</summary>
+    public string? ProjectsName = "Projects";
+    /// <summary>How much mail was still in the folder when it was deleted.</summary>
+    public int? LeftBehind;
     /// <summary>How many messages each change was for.</summary>
     public List<int> Changes = [];
     public bool SortsOtherLists = true, RefusesDrafts;
@@ -78,6 +82,14 @@ internal sealed class FakeDomino : HttpMessageHandler
             Drafts[unid] = new(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject(), null);
             return Json(new JsonObject { ["@unid"] = unid });
         }
+        if (path.StartsWith("/api/pim-v1/label/"))
+        {
+            if (RefusesFolders) return new(HttpStatusCode.InternalServerError);
+            if (request.Method == HttpMethod.Put) ProjectsName = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["labelRenameTo"]!;
+            else if (request.RequestUri.Query != "?documentdeletion=NONE") return new(HttpStatusCode.BadRequest);
+            else { LeftBehind = Projects.Count; ProjectsName = null; }
+            return new(HttpStatusCode.OK);
+        }
         if (request.Method == HttpMethod.Put)
         {
             var unid = path.Split('/')[4];
@@ -93,7 +105,7 @@ internal sealed class FakeDomino : HttpMessageHandler
         lock (Inbox)
         {
             if (path.EndsWith("/drafts")) return RefusesDrafts ? new(HttpStatusCode.InternalServerError) : Json(new JsonArray(Drafts.Select(d => (JsonNode)new JsonObject { ["@unid"] = d.Key, ["$62"] = "", ["$55"] = "2030-01-01T00:00:00Z", ["$60"] = (string?)d.Value.People["subject"], ["$66"] = "CN=Lee Park/O=Company" }).ToArray()));
-            if (path.EndsWith("/labels")) return Json(new JsonArray([Label("IN", "($Inbox)", true), Label("F1", "Projects", true), Label("V1", "By size", false), .. NewFolders.Select((n, i) => Label("N" + i, n, true))]));
+            if (path.EndsWith("/labels")) return Json(new JsonArray([Label("IN", "($Inbox)", true), .. ProjectsName is { } name ? [Label("F1", name, true)] : Array.Empty<JsonNode>(), Label("V1", "By size", false), .. NewFolders.Select((n, i) => Label("N" + i, n, true))]));
             if (path.EndsWith("/inbox")) { Lists++; list = List(Inbox, request, true); }
             if (list == null)
             {

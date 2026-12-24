@@ -36,7 +36,8 @@ public sealed class DominoClient : IDisposable
     private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30), ForFiles = TimeSpan.FromMinutes(5);
 
     private readonly HttpClient _http;
-    private readonly string _user, _password;
+    private readonly string _user;
+    private volatile string _password;
     private readonly SemaphoreSlim _signingIn = new(1, 1);
     private volatile string? _token;
     private volatile bool _passwordRejected;
@@ -57,6 +58,13 @@ public sealed class DominoClient : IDisposable
     /// <summary>https anywhere, or http on this computer for testing.</summary>
     public static bool IsAllowed(Uri server) =>
         server.IsAbsoluteUri && (server.Scheme == Uri.UriSchemeHttps || (server.Scheme == Uri.UriSchemeHttp && server.IsLoopback));
+
+    /// <summary>Goes on with a password that has just been checked, after it was changed on Domino.</summary>
+    public void UsePassword(string password)
+    {
+        _password = password;
+        _passwordRejected = false;
+    }
 
     /// <summary>Signs in and returns the person's mail address.</summary>
     public async Task<string> SignInAsync(CancellationToken ct = default)

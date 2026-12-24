@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -27,11 +28,13 @@ public partial class MainWindow : Window
 {
     private const int PageSize = 200, NamesShown = 20;
     private const string LastLook = "last look";
-    /// <summary>How long a message is open before it counts as read, so moving down the list doesn't mark everything.</summary>
+    /// <summary>How long a message is open before it counts as read, unless the person chose otherwise. Moving down the list then doesn't mark everything.</summary>
     private static readonly TimeSpan ReadAfter = TimeSpan.FromSeconds(1);
     /// <summary>A shorter time away than this doesn't end the New group.</summary>
     private static readonly TimeSpan Away = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan UndoFor = TimeSpan.FromSeconds(10);
+    private static App App => (App)Application.Current;
+    private static Preferences Chosen => App.Preferences;
 
     private readonly DataFolder _data;
     private readonly Account _account;
@@ -53,6 +56,10 @@ public partial class MainWindow : Window
     private bool _synced, _filling, _fetchingList, _pictures, _canShow;
     private DateTimeOffset _lastLook;
     private DateTime? _leftAt;
+    /// <summary>When the person last had ACMail in front. Mail after this is what the taskbar counts.</summary>
+    private DateTimeOffset _seen;
+    private string? _alerted;
+    private bool _begun;
     private Func<Task>? _undo;
     private readonly DispatcherTimer _toastTimer = new() { Interval = UndoFor };
 
@@ -66,6 +73,8 @@ public partial class MainWindow : Window
         _outbox = new Outbox(domino, _store, account.Email);
         _sendTimer.Tick += (_, _) => SendNow();
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;
+        _seen = _lastLook;
+        _sync.CheckEvery = TimeSpan.FromSeconds(Chosen.CheckSeconds);
 
         Messages.ItemsSource = _rows;
         Folders.ItemsSource = _folderRows;
@@ -75,32 +84,55 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await ReloadAsync();
             // Starting the browser is slow, so the list is painted first.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-            _syncing = SyncAsync();
             await StartViewAsync();
         };
-        Deactivated += (_, _) => _leftAt ??= DateTime.UtcNow;
+        Deactivated += (_, _) => { _leftAt ??= DateTime.UtcNow; _seen = DateTimeOffset.UtcNow; SaveLook(); };
         Activated += async (_, _) =>
         {
+            ShowCount(0);
             if (_leftAt is { } left && DateTime.UtcNow - left > Away) { _lastLook = left; await ReloadAsync(); }
             _leftAt = null;
         };
-        ((App)Application.Current).ColorsChanged += ShowPage;
-        ((App)Application.Current).UpdateIsReady += ShowUpdate;
+        App.ColorsChanged += ShowPage;
+        App.UpdateIsReady += ShowUpdate;
+        App.PreferencesChanged += OnPreferences;
         ShowUpdate();
         Closing += OnClosing;
         Closed += async (_, _) =>
         {
-            ((App)Application.Current).ColorsChanged -= ShowPage;
-            ((App)Application.Current).UpdateIsReady -= ShowUpdate;
+            App.ColorsChanged -= ShowPage;
+            App.UpdateIsReady -= ShowUpdate;
+            App.PreferencesChanged -= OnPreferences;
+            SaveLook();
             _closing.Cancel();
-            if (File.Exists(_data.MailFile)) _store.SetFact(LastLook, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
             Browser.Dispose();
             await _syncing;
             _domino.Dispose();
         };
+    }
+
+    /// <summary>Remembers when the person last looked. Not after signing out: the mail is gone, and writing would bring an empty file back.</summary>
+    private void SaveLook()
+    {
+        if (!_closing.IsCancellationRequested && File.Exists(_data.MailFile)) _store.SetFact(LastLook, _seen.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Starts on the mail. Not tied to the window being shown, since ACMail can start hidden.</summary>
+    public async Task BeginAsync()
+    {
+        if (_begun) return;
+        _begun = true;
+        await ReloadAsync();
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+        _syncing = SyncAsync();
+    }
+
+    private async void OnPreferences()
+    {
+        _sync.CheckEvery = TimeSpan.FromSeconds(Chosen.CheckSeconds);
+        await ReloadAsync();
     }
 
     private async Task StartViewAsync()
@@ -119,18 +151,19 @@ public partial class MainWindow : Window
         catch (Exception) { }
     }
 
-    private void ShowUpdate() => UpdateButton.Visibility = ((App)Application.Current).UpdateReady ? Visibility.Visible : Visibility.Collapsed;
+    private void ShowUpdate() => UpdateButton.Visibility = App.UpdateReady != null ? Visibility.Visible : Visibility.Collapsed;
 
     private void OnUpdate(object sender, RoutedEventArgs e)
     {
         UpdateButton.IsEnabled = false;
         // Closing sends or saves anything unfinished first. The new version starts once this one has gone.
-        ((App)Application.Current).UpdateOnExit = true;
+        (App.AfterUpdate, App.Quitting) = (AfterUpdate.Open, true);
         Close();
     }
 
     private async Task SyncAsync()
     {
+        _sync.MailArrived += mail => Dispatcher.InvokeAsync(() => Alert(mail));
         _sync.StatusChanged += status => Dispatcher.InvokeAsync(() => Show(status));
         _sync.MailChanged += () => Dispatcher.InvokeAsync(async () => { await ReloadAsync(); if (_shown == null) await ShowOpenAsync(); });
         try { await Task.Run(() => _sync.RunAsync(_closing.Token)); }
@@ -145,7 +178,7 @@ public partial class MainWindow : Window
     private void Show(SyncStatus status)
     {
         if (_closing.IsCancellationRequested) return;
-        if (status.State == SyncState.NeedsSignIn) { _leaving = true; ((App)Application.Current).ShowSetup(_account, status.Text); return; }
+        if (status.State == SyncState.NeedsSignIn) { _leaving = true; App.ShowSetup(_account, status.Text); return; }
         _synced |= status.State == SyncState.UpToDate;
         ShowWorking(status.State == SyncState.Working);
         Status.Text = status.Text;
@@ -179,8 +212,9 @@ public partial class MainWindow : Window
         var load = ++_loads;
         var (typed, wanted, folder, lastLook) = (SearchBox.Text, _wanted, _folder, _lastLook);
         var searching = !string.IsNullOrWhiteSpace(typed);
+        var (inUse, seen) = (App.InUse, _seen);
         var onTheWay = _onTheWay.ToHashSet();
-        var (rows, folders, own) = await Task.Run(() =>
+        var (rows, folders, own, fresh) = await Task.Run(() =>
         {
             var found = searching ? _store.Search(typed, 0, wanted).Select(m => new MailRow(m, null)).ToList()
                 : MailRow.Group(_store.List(folder, 0, wanted), folder == Folder.Inbox ? lastLook : DateTimeOffset.MaxValue, DateTime.Today);
@@ -194,9 +228,10 @@ public partial class MainWindow : Window
                 new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged, Count(_store.FlaggedCount())),
                 new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
             ];
-            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, IsOwn: true)).ToList());
+            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, IsOwn: true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen));
         });
         if (load != _loads) return;
+        ShowCount(fresh);
         _filling = true;
         Fill(_folderRows, folders, r => r.Folder.Id);
         Fill(_ownRows, own, r => r.Folder.Id);
@@ -274,6 +309,55 @@ public partial class MainWindow : Window
         else if (IsFetched(_folder) && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) { _wanted += PageSize; await FetchListAsync(_rows.Count); }
     }
 
+    // ---- new mail
+
+    /// <summary>How much unread mail came in since the person last looked, on the taskbar and by the clock.</summary>
+    private void ShowCount(int count)
+    {
+        App.TrayTip = count == 0 ? "ACMail" : $"ACMail, {count} new";
+        Taskbar.Description = count == 0 ? "" : $"{count} new";
+        Taskbar.Overlay = count == 0 || !Chosen.CountOnTaskbar ? null : Badge(count > 9 ? "9+" : count.ToString(CultureInfo.CurrentCulture));
+    }
+
+    private static DrawingImage Badge(string text)
+    {
+        const double size = 16;
+        var drawing = new DrawingGroup();
+        using (var draw = drawing.Open())
+        {
+            draw.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xCC, 0x2F, 0x2F)), null, new Point(size / 2, size / 2), size / 2, size / 2);
+            var letters = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), text.Length > 1 ? 9 : 11, Brushes.White, 1);
+            draw.DrawText(letters, new Point((size - letters.Width) / 2, (size - letters.Height) / 2));
+        }
+        drawing.Freeze();
+        return new DrawingImage(drawing);
+    }
+
+    private void Alert(IReadOnlyList<MailEntry> mail)
+    {
+        if (!Chosen.Alerts || App.InUse || _closing.IsCancellationRequested) return;
+        _data.Log($"told about {mail.Count} new");
+        _alerted = mail.Count == 1 ? mail[0].Unid : null;
+        var details = Chosen.AlertDetails;
+        if (mail.Count == 1) App.Notify(details ? mail[0].Sender : "New mail", details ? mail[0].Subject == "" ? "(no subject)" : mail[0].Subject : "1 new message");
+        else App.Notify($"{mail.Count} new messages", details ? string.Join("\n", mail.Take(3).Select(m => $"{m.Sender}: {m.Subject}")) : "");
+    }
+
+    /// <summary>Goes to the message a notification was about, or to the inbox when it was about several.</summary>
+    public async void OpenAlerted()
+    {
+        var unid = _alerted;
+        _folder = Folder.Inbox;
+        _wanted = PageSize;
+        if (SearchBox.Text != "") SearchBox.Text = "";
+        await ReloadAsync();
+        if (_rows.FirstOrDefault(r => r.Message.Unid == unid) is not { } row) return;
+        Messages.ScrollIntoView(row);
+        Messages.SelectedItem = row;
+    }
+
+    // ---- finding
+
     private void OnClearSearch(object sender, RoutedEventArgs e)
     {
         SearchBox.Text = "";
@@ -294,7 +378,7 @@ public partial class MainWindow : Window
         await CloseComposeAsync();
         if (Messages.SelectedItem is not MailRow { Message: var still } || still.Unid != message.Unid) return;
         if (_folder == Folder.Drafts && SearchBox.Text == "") { await OpenDraftAsync(message); return; }
-        (_open, _shown, _pictures) = (message, null, false);
+        (_open, _shown, _pictures) = (message, null, Chosen.AlwaysShowPictures);
         ReadSubject.Text = message.Subject == "" ? "(no subject)" : message.Subject;
         ReadInitials.Text = Initials(message.Sender);
         ShowSender(new Person(message.Sender, ""));
@@ -306,8 +390,8 @@ public partial class MainWindow : Window
         Reader.Visibility = Visibility.Visible;
         ShowActions();
         await ShowOpenAsync();
-        if (!message.Unread || _shown == null) return;
-        await Task.Delay(ReadAfter);
+        if (!message.Unread || _shown == null || Chosen.ReadWhen == ReadWhen.WhenIChoose) return;
+        if (Chosen.ReadWhen != ReadWhen.AtOnce) await Task.Delay(ReadAfter);
         if (_open?.Unid == message.Unid && _open.Unread) await SetUnreadAsync(message.Unid, false);
     }
 
@@ -347,7 +431,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>The first letters of the first and last name.</summary>
-    private static string Initials(string sender)
+    internal static string Initials(string sender)
     {
         var names = (sender.StartsWith("To ", StringComparison.Ordinal) ? sender[3..] : sender).Split(',')[0].Split(' ').Where(n => n != "" && char.IsLetterOrDigit(n[0])).ToList();
         return (names.Count == 0 ? "" : names.Count == 1 ? names[0][..1] : names[0][..1] + names[^1][..1]).ToUpperInvariant();
@@ -410,7 +494,7 @@ public partial class MainWindow : Window
     {
         if (!_canShow || _shown == null) return;
         if (_shown is { Html: "", Text: "" }) { PicturesBar.Visibility = Visibility.Collapsed; SayInBody("This message has no text."); return; }
-        var page = MessagePage.Build(_shown, ((App)Application.Current).PageColors, _pictures);
+        var page = MessagePage.Build(_shown, App.PageColors, _pictures);
         PicturesBar.Visibility = page.HasHiddenPictures ? Visibility.Visible : Visibility.Collapsed;
         SayInBody(null);
         _view.Show(page, _pictures);
@@ -551,13 +635,42 @@ public partial class MainWindow : Window
 
     private void OnSettings(object sender, RoutedEventArgs e)
     {
-        var who = Item("Signed in as " + _account.Email, null, () => { });
-        // Only there to be read. Turning it off would make it too faint.
-        (who.IsHitTestVisible, who.Focusable) = (false, false);
-        who.SetResourceReference(ForegroundProperty, "Second");
-        var signOut = Item("Sign out", null, SignOut);
-        signOut.SetResourceReference(ForegroundProperty, "Bad");
-        ShowMenu(SettingsRow, (menu, row) => new(0, -menu.Height), [who, new Separator(), Item("Signature", null, () => EditSignature(_compose)), signOut]);
+        var signature = _data.Signature;
+        var window = new SettingsWindow(this, _data, _account)
+        {
+            PersonName = _store.NamesOf([OutgoingMail.BareAddress(_account.Email)]).Values.FirstOrDefault() ?? _account.User,
+            UpdatePassword = UpdatePasswordAsync, FreshCopy = StartOver
+        };
+        window.ShowDialog();
+        if (_data.Signature != signature && (Chosen.SignReplies || !_isReply)) _compose?.ReplaceSignature(signature, _data.Signature);
+        if (_compose != null) _compose.CheckSpelling = Chosen.CheckSpelling;
+        if (window.SignOutWanted) SignOut();
+    }
+
+    /// <summary>Tries the new password once, so a typing mistake can't lock the account, and keeps it only if Domino takes it.</summary>
+    private async Task<string?> UpdatePasswordAsync(string password)
+    {
+        using var trial = new DominoClient(new Uri(_account.Server), _account.User, password);
+        try
+        {
+            await Task.Run(() => trial.SignInAsync(_closing.Token));
+            PasswordStore.Save(_account, password);
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (DominoException e) { return e.Message; }
+        catch (Win32Exception e) { return "Windows could not save your password. " + e.Message; }
+        _domino.UsePassword(password);
+        _sync.Refresh();
+        return null;
+    }
+
+    private async void StartOver()
+    {
+        CloseMessage();
+        await Task.Run(_store.StartOver);
+        _synced = false;
+        _sync.Refresh();
+        await ReloadAsync();
     }
 
     private async Task DeleteAsync()
@@ -571,7 +684,7 @@ public partial class MainWindow : Window
     {
         // The next message is opened before this one goes, so a reload in between can't lose the place.
         var at = _rows.ToList().FindIndex(r => r.Message.Unid == message.Unid);
-        var next = at < 0 ? null : at + 1 < _rows.Count ? _rows[at + 1] : at > 0 ? _rows[at - 1] : null;
+        var next = at < 0 || !Chosen.OpenNext ? null : at + 1 < _rows.Count ? _rows[at + 1] : at > 0 ? _rows[at - 1] : null;
         CloseMessage();
         if (next != null)
         {
@@ -600,8 +713,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowToast(string text, Func<Task>? undo)
+    private void ShowToast(string text, Func<Task>? undo, TimeSpan? time = null)
     {
+        _toastTimer.Interval = time ?? UndoFor;
         _undo = undo;
         UndoButton.Visibility = undo == null ? Visibility.Collapsed : Visibility.Visible;
         ToastText.Text = text;
@@ -661,6 +775,6 @@ public partial class MainWindow : Window
         _leaving = true;
         _closing.Cancel();
         await _syncing;
-        ((App)Application.Current).ShowSetup(_data.SignOut(_account), null);
+        App.ShowSetup(_data.SignOut(_account), null);
     }
 }

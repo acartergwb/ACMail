@@ -56,6 +56,8 @@ public partial class ComposeView : UserControl
     }
 
     public bool IsChanged { get; private set; }
+    public bool CheckSpelling { set => SubjectBox.SpellCheck.IsEnabled = Body.SpellCheck.IsEnabled = value; }
+    public IReadOnlyList<string> Outside => [.. To.Outside, .. Cc.Outside, .. Bcc.Outside];
 
     public OutgoingMail Current => _start with { To = [.. To.People], Cc = [.. Cc.People], Bcc = [.. Bcc.People], Subject = SubjectBox.Text.Trim(), Body = Body.Text.Replace("\r\n", "\n"), Files = [.. _files] };
 

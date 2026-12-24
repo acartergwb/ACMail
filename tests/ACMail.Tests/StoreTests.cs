@@ -142,6 +142,21 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void Removing_the_app_leaves_nothing_behind()
+    {
+        var folder = Path.Combine(_folder, "removed");
+        var data = new DataFolder(folder);
+        var account = new Account($"https://{Guid.NewGuid():N}.example", "sam", "sam@company.example");
+        data.SaveAccount(account);
+        PasswordStore.Save(account, "secret");
+        data.Signature = "Sam";
+        data.OpenMail();
+        data.RemoveAll();
+        Assert.False(Directory.Exists(folder));
+        Assert.Null(PasswordStore.Read(account));
+    }
+
+    [Fact]
     public void Password_is_kept_by_windows_and_removed_on_sign_out()
     {
         var data = new DataFolder(_folder);

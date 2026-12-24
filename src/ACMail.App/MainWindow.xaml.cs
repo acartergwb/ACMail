@@ -78,10 +78,13 @@ public partial class MainWindow : Window
             _leftAt = null;
         };
         ((App)Application.Current).ColorsChanged += ShowPage;
+        ((App)Application.Current).UpdateIsReady += ShowUpdate;
+        ShowUpdate();
         Closing += OnClosing;
         Closed += async (_, _) =>
         {
             ((App)Application.Current).ColorsChanged -= ShowPage;
+            ((App)Application.Current).UpdateIsReady -= ShowUpdate;
             _closing.Cancel();
             if (File.Exists(_data.MailFile)) _store.SetFact(LastLook, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
             Browser.Dispose();
@@ -104,6 +107,16 @@ public partial class MainWindow : Window
             SayInBody(e is WebView2RuntimeNotFoundException ? "ACMail needs the Microsoft Edge WebView2 Runtime to show messages. Install it, then restart ACMail." : "The message view could not start. Restart ACMail to try again.");
         }
         catch (Exception) { }
+    }
+
+    private void ShowUpdate() => UpdateButton.Visibility = ((App)Application.Current).UpdateReady ? Visibility.Visible : Visibility.Collapsed;
+
+    private void OnUpdate(object sender, RoutedEventArgs e)
+    {
+        UpdateButton.IsEnabled = false;
+        // Closing sends or saves anything unfinished first. The new version starts once this one has gone.
+        ((App)Application.Current).UpdateOnExit = true;
+        Close();
     }
 
     private async Task SyncAsync()

@@ -16,21 +16,44 @@ public partial class App : Application
     };
 
     private DataFolder _data = null!;
+
+    /// <summary>Set when the person asked to restart into a new version.</summary>
+    public bool UpdateOnExit { get; set; }
+
+    /// <summary>An update started now would be cut off halfway.</summary>
+    public bool WindowsIsClosing { get; private set; }
     // Not Application.MainWindow: WPF sets and clears that one on its own.
     private Window? _current;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        SessionEnding += (_, _) => WindowsIsClosing = true;
         ApplyColors();
         SystemEvents.UserPreferenceChanged += (_, change) => { if (change.Category == UserPreferenceCategory.General) Dispatcher.Invoke(ApplyColors); };
-        // Tests point this at a scratch folder.
-        _data = new DataFolder(Environment.GetEnvironmentVariable("ACMAIL_DATA"));
+        _data = Program.OpenData();
+        _data.Log($"started {Program.Version}");
 
         var account = _data.LoadAccount();
         if (account is { User: not "" } && Uri.TryCreate(account.Server, UriKind.Absolute, out var server) && DominoClient.IsAllowed(server) && PasswordStore.Read(account) is { } password)
             ShowMail(account, new DominoClient(server, account.User, password));
         else ShowSetup(account, null);
+        // Once the window has been painted.
+        Dispatcher.InvokeAsync(WatchForUpdatesAsync, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    public bool UpdateReady { get; private set; }
+    public event Action? UpdateIsReady;
+
+    /// <summary>
+    /// Looks for a new version now and every few hours, since a mail app stays open for days. It runs
+    /// whichever window is open, so a version that can't sign in can still be replaced.
+    /// </summary>
+    private async Task WatchForUpdatesAsync()
+    {
+        while (!await Updates.DownloadAsync(_data.Log)) await Task.Delay(Updates.CheckEvery);
+        UpdateReady = true;
+        UpdateIsReady?.Invoke();
     }
 
     public void ShowSetup(Account? account, string? problem) => Swap(new SetupWindow(_data, account, problem));

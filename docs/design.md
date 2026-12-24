@@ -156,13 +156,23 @@ Problems seen in some versions of the API, to design around:
 
 ## Updates
 
-Push a `v*` tag, GitHub Actions builds and packs with Velopack,
-and the app checks GitHub Releases at launch behind a small progress window.
+Releases come from GitHub Actions. A `v*` tag on `main` runs the tests, packs the app with
+Velopack and publishes a GitHub release. People run `ACMail-win-Setup.exe` once. It installs
+for one Windows user and needs no administrator.
 
-One addition. A mail app stays open for days, so it also checks every few hours,
-downloads in the background, and shows "Restart to update".
+The app looks for a new version after its window is up, then every 4 hours, and downloads it
+in the background. Usually that is well under 1 MB. It goes in when the app is closed, so
+nobody waits for it and the next launch is the new version. "Restart to update" does it at
+once, in about 10 seconds. It is never installed at launch, where it would mean a long wait
+with nothing on screen.
 
-The repo is public, so the app reads releases without signing in and carries no token.
+The repo is public, so the app reads releases without signing in and carries no token. The
+check runs whichever window is open, so a version that can't sign in can still be replaced.
+
+Removing the app deletes the password, the local mail and the settings.
+
+To try an install or update without touching the real app, build with another `AppId` and
+`UpdateSource` (see `ACMail.App.csproj`).
 
 ## Security
 
@@ -192,4 +202,4 @@ The repo is public, so the app reads releases without signing in and carries no 
 4. Done: writing. New messages, replies and forwards in plain text, with files, a signature,
    drafts, name suggestions from mail on this computer, and 10 seconds to undo a send.
    Later: bold, lists and other formatting.
-5. Installer and updates.
+5. Done: logo, installer and updates.

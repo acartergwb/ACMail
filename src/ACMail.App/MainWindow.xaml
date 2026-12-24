@@ -142,7 +142,7 @@
         </DockPanel>
         <TextBlock x:Name="SearchNote" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="16,0,16,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <Grid>
-        <local:MailList x:Name="Messages" Style="{DynamicResource {x:Type ListBox}}" SelectionMode="Extended" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
+        <local:MailList x:Name="Messages" Style="{DynamicResource {x:Type ListBox}}" SelectionMode="Extended" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnRowMenu" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
                  VirtualizingPanel.VirtualizationMode="Recycling">
           <local:MailList.ItemContainerStyle>
@@ -166,6 +166,7 @@
                       <Trigger SourceName="Back" Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                       <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
                       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                      <Trigger Property="Tag" Value="menu"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
                     </ControlTemplate.Triggers>
                   </ControlTemplate>
                 </Setter.Value>

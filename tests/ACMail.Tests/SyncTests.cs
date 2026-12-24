@@ -237,4 +237,56 @@ public sealed class SyncTests : IDisposable
         var draft = Assert.Single(_store.List(Folder.Drafts, 0, 10));
         Assert.Equal(("Plan", "To Lee Park", 2030), (draft.Subject, draft.Sender, draft.Date.Year));
     }
+
+    [Fact]
+    public async Task A_new_folder_is_listed_right_away()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("N0", (await _sync.CreateFolderAsync("Printers", Ct))!.Id);
+        Assert.Equal(["Projects", "Printers"], SyncEngine.Folders(_store).Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task A_refused_folder_is_an_error_and_changes_nothing()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _domino.RefusesFolders = true;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.CreateFolderAsync("Printers", Ct));
+        Assert.Equal(["Projects"], SyncEngine.Folders(_store).Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task A_folder_made_just_before_domino_drops_out_is_not_reported_as_failed()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        _domino.Before = r => r.RequestUri!.AbsolutePath.EndsWith("/labels") ? new(HttpStatusCode.InternalServerError) : null;
+        Assert.Null(await _sync.CreateFolderAsync("Printers", Ct));
+        _domino.Before = _ => null;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Contains(SyncEngine.Folders(_store), f => f.Name == "Printers");
+    }
+
+    [Theory]
+    [InlineData("Printers", true)]
+    [InlineData("Vendors (old)", true)]
+    [InlineData("", false)]
+    [InlineData("projects", false)]
+    [InlineData("INBOX", false)]
+    [InlineData("a\\b", false)]
+    [InlineData("a|b", false)]
+    [InlineData("(hidden)", false)]
+    public void Folder_names_are_checked(string name, bool good) =>
+        Assert.Equal(good, SyncEngine.FolderNameProblem(name, [new Folder("F1", "Projects")]) == null);
+
+    [Fact]
+    public async Task Flags_are_counted_and_files_are_marked()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.SetFlaggedAsync(5.ToString("X32"), true, Ct);
+        await _sync.SetFlaggedAsync(6.ToString("X32"), true, Ct);
+        await _sync.DeleteAsync(6.ToString("X32"), Folder.Inbox, Ct);
+        Assert.Equal(1, _store.FlaggedCount());
+        _store.SaveContent(7.ToString("X32"), _store.Content(7.ToString("X32"))! with { Attachments = ["a.pdf"] });
+        Assert.Equal([7.ToString("X32")], _store.List(Folder.Inbox, 0, 200).Where(m => m.HasFiles).Select(m => m.Unid));
+    }
 }

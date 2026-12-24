@@ -4,7 +4,7 @@
   <Grid>
     <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto">
       <WrapPanel x:Name="Line">
-        <TextBox x:Name="Typed" MinWidth="180" MinHeight="32" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center"
+        <TextBox x:Name="Typed" Style="{StaticResource Bare}" MinWidth="80" Height="32" Margin="0,2" VerticalContentAlignment="Center"
                  TextChanged="OnTyped" PreviewKeyDown="OnKey" LostKeyboardFocus="OnLeave"/>
       </WrapPanel>
     </ScrollViewer>

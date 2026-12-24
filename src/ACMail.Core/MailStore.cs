@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ACMail.Core;
 
-public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool Flagged);
+public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool Flagged, bool HasFiles = false);
 
 public sealed record Person(string Name, string Address);
 
@@ -56,7 +56,7 @@ public sealed class MailStore
     }
 
     public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, """
-        SELECT unid, subject, sender, date, preview, unread, flagged FROM message
+        SELECT unid, subject, sender, date, preview, unread, flagged, coalesce(attachments, '[]') <> '[]' FROM message
         WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash'))
         ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
         """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
@@ -66,7 +66,7 @@ public sealed class MailStore
     {
         var words = typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).Select(w => $"\"{w.Replace("\"", "\"\"")}\"*").ToList();
         return words.Count == 0 ? [] : Read(c => Rows(c, """
-            SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread, m.flagged FROM message_words w JOIN message m ON m.id = w.rowid
+            SELECT m.unid, m.subject, m.sender, m.date, m.preview, m.unread, m.flagged, coalesce(m.attachments, '[]') <> '[]' FROM message_words w JOIN message m ON m.id = w.rowid
             WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'trash') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
             """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip)));
     }
@@ -79,6 +79,8 @@ public sealed class MailStore
     });
 
     public int Count(Folder folder) => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM place WHERE folder = $folder", ("$folder", folder.Id)).ExecuteScalar()));
+
+    public int FlaggedCount() => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM message WHERE flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash')").ExecuteScalar()));
 
     public int UnreadCount(Folder folder) => Read(c => Convert.ToInt32(Command(c,
         "SELECT count(*) FROM message WHERE unread = 1 AND id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id)).ExecuteScalar()));
@@ -264,7 +266,7 @@ public sealed class MailStore
         using var command = Command(c, sql, values);
         using var r = command.ExecuteReader();
         var rows = new List<StoredMessage>();
-        while (r.Read()) rows.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)), r.GetString(4), r.GetInt32(5) != 0, r.GetInt32(6) != 0));
+        while (r.Read()) rows.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)), r.GetString(4), r.GetInt32(5) != 0, r.GetInt32(6) != 0, r.GetInt32(7) != 0));
         return rows;
     }
 

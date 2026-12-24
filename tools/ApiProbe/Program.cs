@@ -1,7 +1,7 @@
 // Checks which Domino REST API mail calls a server supports, and how fast they are.
 // The password is typed here, kept in memory and never written or shown. The results file
 // holds statuses, timings, counts and field names, not mail content.
-// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing]
+// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing | --new-folder]
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -33,7 +33,7 @@ var password = ReadHidden();
 Console.WriteLine();
 
 var login = await Call("sign in", HttpMethod.Post, "api/v1/auth", new JsonObject { ["username"] = user, ["password"] = password });
-if (!args.Contains("--writing")) password = "";
+if (!args.Contains("--writing") && !args.Contains("--new-folder")) password = "";
 if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 {
     Console.WriteLine("Sign-in failed. Nothing else was tried.");
@@ -42,9 +42,9 @@ if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
 const string Pim = "api/pim-v1/";
-if (args.Contains("--writing"))
+if (args.Contains("--writing") || args.Contains("--new-folder"))
 {
-    try { await Writing(); }
+    try { await (args.Contains("--writing") ? Writing() : NewFolder()); }
     catch (DominoException e) { Note("stopped", e.Message); }
     Save();
     Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
@@ -112,6 +112,33 @@ await ChangeOneMessage();
 Save();
 Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
 return 0;
+
+// Makes one empty folder with ACMail's own code, looks at it, and removes it again.
+async Task NewFolder()
+{
+    using var domino = new DominoClient(server, user, password);
+    password = "";
+    var name = "ACMail test " + Random.Shared.Next(10000, 99999);
+    var before = (await domino.FoldersAsync()).Own;
+    if (before.Any(f => f.Name == name)) { Note("stopped", "that folder already exists"); return; }
+    var timer = Stopwatch.StartNew();
+    await domino.CreateFolderAsync(name);
+    Note("creating took, ms", timer.ElapsedMilliseconds);
+    var after = (await domino.FoldersAsync()).Own;
+    var made = after.Where(f => before.All(b => b.Id != f.Id)).ToList();
+    Note("new folders in the list", made.Count);
+    Note("the name matches", made.Count == 1 && made[0].Name == name);
+    if (made.Count != 1 || made[0].Name != name) { Console.WriteLine($"Look for a folder called {name} in Notes. If it is there, delete it."); return; }
+    Note("it can be opened, messages", (await domino.ListAsync(made[0], 0, 50)).Count);
+    await Call("the same name again", HttpMethod.Post, Pim + "label", new JsonObject { ["DisplayName"] = name });
+    var twins = (await domino.FoldersAsync()).Own.Where(f => before.All(b => b.Id != f.Id)).ToList();
+    Note("folders after asking twice", twins.Count);
+    // Only folders this test made, by id and by name.
+    foreach (var f in twins.Where(f => f.Name == name)) await Call("remove the test folder", HttpMethod.Delete, Pim + "label/" + Uri.EscapeDataString(f.Id) + "?documentdeletion=NONE", null);
+    var left = (await domino.FoldersAsync()).Own;
+    Note("your folders are as they were", left.Select(f => f.Id).Order().SequenceEqual(before.Select(f => f.Id).Order()));
+    if (left.Any(f => f.Name == name)) Console.WriteLine($"The folder {name} is still there. It is empty, so delete it in Notes.");
+}
 
 // Uses ACMail's own sending code. Sends one email, to the person running this, after asking.
 async Task Writing()

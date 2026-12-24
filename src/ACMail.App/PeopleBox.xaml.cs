@@ -63,7 +63,7 @@ public partial class PeopleBox : UserControl
             var name = MessageParser.DisplayName(person);
             var text = new TextBlock { Text = outside ? name + " (outside)" : name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 2, 0), MaxWidth = 320, TextTrimming = TextTrimming.CharacterEllipsis };
             text.SetResourceReference(TextBlock.ForegroundProperty, outside ? "Warn" : "Text");
-            var remove = new Button { Content = "\u00d7", Padding = new Thickness(6, 0, 8, 2), Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0), IsTabStop = false };
+            var remove = new Button { Style = (Style)FindResource("IconOnly"), Width = 26, Height = 26, Margin = new Thickness(0, 0, 3, 0), IsTabStop = false, Content = new Icon { Data = (System.Windows.Media.Geometry)FindResource("IconClose"), Width = 12, Height = 12 } };
             AutomationProperties.SetName(remove, "Remove " + name);
             remove.SetResourceReference(ForegroundProperty, outside ? "Warn" : "Text");
             remove.Click += (_, _) => { _people.Remove(person); Draw(); Changed?.Invoke(); Typed.Focus(); };

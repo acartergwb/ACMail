@@ -99,6 +99,9 @@ public sealed class DominoClient : IDisposable
             folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList());
     }
 
+    public Task CreateFolderAsync(string name, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Post, Pim + "label", "application/json", ct, () => JsonBody(new JsonObject { ["DisplayName"] = name }));
+
     public Task SetUnreadAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "unreadOn" : "unreadOff", unid, ct);
     public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct = default) => ChangeAsync("messages", on ? "quickFlagOn" : "quickFlagOff", unid, ct);
     /// <summary>Moves a message to Domino's trash, or back out of it.</summary>

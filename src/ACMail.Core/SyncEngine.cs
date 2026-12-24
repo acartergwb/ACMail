@@ -67,9 +67,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             }
             try
             {
-                var (inboxId, own) = await domino.FoldersAsync(ct);
-                store.SetFact(InboxId, inboxId);
-                store.SetFact(FolderList, JsonSerializer.Serialize(own));
+                await FetchFoldersAsync(ct);
                 await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
             }
             catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
@@ -88,6 +86,36 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     /// <summary>The person's own folders, as of the last full check.</summary>
     public static IReadOnlyList<Folder> Folders(MailStore store) => store.Fact(FolderList) is { } saved ? JsonSerializer.Deserialize<List<Folder>>(saved)! : [];
+
+    private async Task FetchFoldersAsync(CancellationToken ct)
+    {
+        var (inboxId, own) = await domino.FoldersAsync(ct);
+        store.SetFact(InboxId, inboxId);
+        store.SetFact(FolderList, JsonSerializer.Serialize(own));
+    }
+
+    /// <summary>Why a folder can't have this name, or null when it can.</summary>
+    public static string? FolderNameProblem(string name, IEnumerable<Folder> own) =>
+        name == "" ? "Give the folder a name."
+        // Domino reads these as a folder inside another, a second name, and a hidden folder.
+        : name.Contains('\\') || name.Contains('|') || name[0] == '(' ? "A folder name can't have \\ or | in it, or start with (."
+        : own.Concat([Folder.Inbox, MailStore.Flagged, Folder.Drafts, Folder.Sent, Folder.Trash]).FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } taken ? $"You already have a folder called {taken.Name}."
+        : null;
+
+    /// <summary>Makes a folder on Domino. Null when it was made but Domino hasn't listed it yet.</summary>
+    public async Task<Folder?> CreateFolderAsync(string name, CancellationToken ct)
+    {
+        await domino.CreateFolderAsync(name, ct);
+        try { await FetchFoldersAsync(ct); }
+        catch (DominoException e)
+        {
+            // It exists, so this must not look like a failure and be tried again. The next check lists it.
+            log($"folders after making one: {e.Problem}");
+            _lastCompare = DateTime.MinValue;
+        }
+        MailChanged?.Invoke();
+        return Folders(store).FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Fetches part of a list that isn't kept current on its own. False when there is no older mail left in it.</summary>
     public async Task<bool> FetchListAsync(Folder folder, int skip, int count, CancellationToken ct)

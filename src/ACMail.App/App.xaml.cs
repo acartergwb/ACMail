@@ -155,7 +155,16 @@ public partial class App : Application
     public void Notify(string title, string text) => _tray?.Notify(title, text, Preferences.AlertSound);
 
     /// <summary>Whether the person is in ACMail right now, in any of its windows.</summary>
-    public bool InUse => Windows.OfType<Window>().Any(w => w.IsActive);
+    /// <remarks>Asked of Windows, because a window that was minimized can still call itself active.</remarks>
+    public bool InUse
+    {
+        get
+        {
+            var front = GetForegroundWindow();
+            _ = GetWindowThreadProcessId(front, out var process);
+            return process == Environment.ProcessId && !IsIconic(front);
+        }
+    }
 
     public void ShowCurrent()
     {
@@ -183,6 +192,12 @@ public partial class App : Application
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out int process);
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint window);
 
     // ---- windows
 

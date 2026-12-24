@@ -5,11 +5,14 @@ namespace ACMail.Core;
 
 public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread);
 
-/// <summary>The local copy of the inbox: one encrypted SQLite file with a full-text index. Safe to use from several threads.</summary>
+/// <summary>The local copy of the mail: one encrypted SQLite file with a full-text index. Safe to use from several threads.</summary>
 public sealed class MailStore
 {
     /// <summary>How often a message that fails to download is tried before it is left alone until the next full check.</summary>
     private const int MaxFailures = 3;
+
+    /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
+    private const int Version = 2;
 
     private readonly string _connection;
     private readonly Lock _writing = new();
@@ -19,7 +22,9 @@ public sealed class MailStore
         // "raw:" gives the cipher the key as it is, which skips the slow step meant for typed passwords.
         _connection = new SqliteConnectionStringBuilder { DataSource = file, Password = "raw:" + Convert.ToHexString(key) }.ToString();
         using var c = Open();
-        Run(c, """
+        if (Convert.ToInt32(Command(c, "PRAGMA user_version").ExecuteScalar()) != Version)
+            Run(c, "DROP TABLE IF EXISTS message; DROP TABLE IF EXISTS message_words; DROP TABLE IF EXISTS place; DROP TABLE IF EXISTS fact;");
+        Run(c, $"""
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS message (
                 id INTEGER PRIMARY KEY,
@@ -28,13 +33,19 @@ public sealed class MailStore
                 has_body INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
                 sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT);
             CREATE INDEX IF NOT EXISTS message_date ON message (date DESC, id DESC);
+            -- Which lists a message is in. One message can be in several.
+            CREATE TABLE IF NOT EXISTS place (folder TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (folder, id)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS place_id ON place (id);
             CREATE VIRTUAL TABLE IF NOT EXISTS message_words USING fts5(subject, people, body);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            PRAGMA user_version = {Version};
             """);
     }
 
-    public IReadOnlyList<StoredMessage> List(int skip, int count) => Read(c => Rows(c,
-        "SELECT unid, subject, sender, date, preview, unread FROM message ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip", ("$count", count), ("$skip", skip)));
+    public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, """
+        SELECT unid, subject, sender, date, preview, unread FROM message WHERE id IN (SELECT id FROM place WHERE folder = $folder)
+        ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
+        """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
 
     /// <summary>Messages holding every word typed. Each word also matches longer words that start with it.</summary>
     public IReadOnlyList<StoredMessage> Search(string typed, int skip, int count)
@@ -53,30 +64,40 @@ public sealed class MailStore
         return r.Read() ? new MessageContent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), JsonSerializer.Deserialize<List<string>>(r.GetString(6))!) : null;
     });
 
-    public int Count() => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM message").ExecuteScalar()));
+    public int Count(Folder folder) => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM place WHERE folder = $folder", ("$folder", folder.Id)).ExecuteScalar()));
 
-    /// <summary>Makes the local list match Domino's whole inbox, dropping mail that is no longer there. True when anything changed.</summary>
-    public bool Replace(IReadOnlyCollection<InboxEntry> inbox) => Write(c =>
+    public int UnreadCount(Folder folder) => Read(c => Convert.ToInt32(Command(c,
+        "SELECT count(*) FROM message WHERE unread = 1 AND id IN (SELECT id FROM place WHERE folder = $folder)", ("$folder", folder.Id)).ExecuteScalar()));
+
+    public void SetUnread(string unid, bool unread) => Write(c => Run(c, "UPDATE message SET unread = $unread WHERE unid = $unid", ("$unid", unid), ("$unread", unread ? 1 : 0)));
+
+    /// <summary>Makes a local list match the whole of Domino's, dropping mail that is no longer in it. True when anything changed.</summary>
+    public bool Replace(Folder folder, IReadOnlyCollection<MailEntry> all) => Write(c =>
     {
         Run(c, "UPDATE message SET failures = 0 WHERE failures > 0");
-        return Match(c, inbox, long.MinValue);
+        return Match(c, folder, all, long.MinValue);
     });
 
-    /// <summary>The same for the newest part of the inbox only. Mail older than the oldest entry is left alone.</summary>
-    public bool ReplaceNewest(IReadOnlyCollection<InboxEntry> newest) =>
-        newest.Count > 0 && Write(c => Match(c, newest, newest.Min(e => e.Date).ToUnixTimeMilliseconds()));
+    /// <summary>The same for the newest part of a list. Mail older than the oldest entry is left alone.</summary>
+    public bool ReplaceNewest(Folder folder, IReadOnlyCollection<MailEntry> newest) =>
+        newest.Count > 0 && Write(c => Match(c, folder, newest, newest.Min(e => e.Date).ToUnixTimeMilliseconds()));
 
-    private static bool Match(SqliteConnection c, IReadOnlyCollection<InboxEntry> entries, long after)
+    /// <summary>Adds older rows to a list and drops nothing.</summary>
+    public bool Add(Folder folder, IReadOnlyCollection<MailEntry> older) => Write(c => SaveIn(c, folder, older));
+
+    private static bool Match(SqliteConnection c, Folder folder, IReadOnlyCollection<MailEntry> entries, long after)
     {
-        var changed = SaveIn(c, entries);
+        var changed = SaveIn(c, folder, entries);
         Run(c, "CREATE TEMP TABLE IF NOT EXISTS keep (unid TEXT PRIMARY KEY); DELETE FROM keep;");
         using (var keep = Command(c, "INSERT OR IGNORE INTO keep VALUES ($unid)", ("$unid", "")))
             foreach (var entry in entries) { keep.Parameters[0].Value = entry.Unid; keep.ExecuteNonQuery(); }
-        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep))", ("$after", after));
-        return Run(c, "DELETE FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep)", ("$after", after)) > 0 || changed;
+        var gone = Run(c, "DELETE FROM place WHERE folder = $folder AND id IN (SELECT id FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep))", ("$folder", folder.Id), ("$after", after));
+        if (gone == 0) return changed;
+        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE id NOT IN (SELECT id FROM place)); DELETE FROM message WHERE id NOT IN (SELECT id FROM place);");
+        return true;
     }
 
-    private static bool SaveIn(SqliteConnection c, IEnumerable<InboxEntry> entries)
+    private static bool SaveIn(SqliteConnection c, Folder folder, IEnumerable<MailEntry> entries)
     {
         var changed = 0;
         using var save = Command(c, """
@@ -89,6 +110,7 @@ public sealed class MailStore
             INSERT INTO message_words (rowid, subject, people, body)
             SELECT id, subject, sender, preview FROM message WHERE unid = $unid AND NOT EXISTS (SELECT 1 FROM message_words WHERE rowid = message.id)
             """, ("$unid", ""));
+        using var put = Command(c, "INSERT OR IGNORE INTO place SELECT $folder, id FROM message WHERE unid = $unid", ("$folder", folder.Id), ("$unid", ""));
         foreach (var e in entries)
         {
             save.Parameters["$unid"].Value = e.Unid;
@@ -97,18 +119,20 @@ public sealed class MailStore
             save.Parameters["$date"].Value = e.Date.ToUnixTimeMilliseconds();
             save.Parameters["$preview"].Value = e.Preview;
             save.Parameters["$unread"].Value = e.Unread ? 1 : 0;
-            if (save.ExecuteNonQuery() == 0) continue;
-            changed++;
+            var saved = save.ExecuteNonQuery();
+            put.Parameters["$unid"].Value = e.Unid;
+            changed += put.ExecuteNonQuery() + saved;
+            if (saved == 0) continue;
             index.Parameters["$unid"].Value = e.Unid;
             index.ExecuteNonQuery();
         }
         return changed > 0;
     }
 
-    /// <summary>Messages without a body here yet, looking only at the <paramref name="newest"/> ones.</summary>
+    /// <summary>Inbox messages without a body here yet, looking only at the <paramref name="newest"/> ones.</summary>
     public IReadOnlyList<string> WithoutBody(int newest, int count, bool includeUnread) => Read(c =>
     {
-        using var command = Command(c, "SELECT unid FROM (SELECT * FROM message ORDER BY date DESC, id DESC LIMIT $newest) WHERE has_body = 0 AND failures < $max AND (unread = 0 OR $all) LIMIT $count",
+        using var command = Command(c, "SELECT unid FROM (SELECT * FROM message WHERE id IN (SELECT id FROM place WHERE folder = 'inbox') ORDER BY date DESC, id DESC LIMIT $newest) WHERE has_body = 0 AND failures < $max AND (unread = 0 OR $all) LIMIT $count",
             ("$newest", newest), ("$max", MaxFailures), ("$all", includeUnread ? 1 : 0), ("$count", count));
         using var r = command.ExecuteReader();
         var found = new List<string>();

@@ -28,7 +28,7 @@ public class ClientTests
         var client = Client();
         await client.SignInAsync(Ct);
         _domino.Token = "token-2";
-        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => client.InboxAsync(0, 10, Ct)));
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => client.ListAsync(Folder.Inbox, 0, 10, Ct)));
         Assert.Equal(2, _domino.SignIns);
     }
 
@@ -73,4 +73,23 @@ public class ClientTests
     [Fact]
     public async Task Never_puts_a_strange_id_in_an_address() =>
         await Assert.ThrowsAsync<ArgumentException>(() => Client().MessageAsync("../../v1/userinfo", Ct));
+
+    [Fact]
+    public async Task Marks_mail_read_and_unread()
+    {
+        var mail = new FakeDomino.Mail(1) { Unread = true };
+        _domino.Inbox.Add(mail);
+        await Client().SetUnreadAsync(mail.Unid, false, Ct);
+        Assert.False(mail.Unread);
+        await Client().SetUnreadAsync(mail.Unid, true, Ct);
+        Assert.True(mail.Unread);
+    }
+
+    [Fact]
+    public async Task Fetches_a_file_by_name()
+    {
+        _domino.Inbox.Add(new(1));
+        Assert.Equal("file: a b#1.pdf"u8.ToArray(), await Client().AttachmentAsync(1.ToString("X32"), "a b#1.pdf", Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => Client().AttachmentAsync(1.ToString("X32"), "..", Ct));
+    }
 }

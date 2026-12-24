@@ -48,8 +48,10 @@ database, and a background sync keeps that database current.
    | When | Request | Size |
    |---|---|---|
    | Every 30 seconds | newest 50 rows of the inbox | about 25 KB, 0.1 seconds |
-   | At launch, then once an hour | the whole inbox list, to catch older mail that was deleted, moved or read elsewhere | about 2 MB for 3,700 messages, 1 second |
+   | At launch, then once an hour | the whole inbox list, to catch older mail that was deleted, moved or read elsewhere, and the folder names | about 2 MB for 3,700 messages, 1 second |
    | When mail arrives | the text of each new message | a few KB each |
+   | When you open sent mail or a folder | 200 rows of that list, and more as you scroll | about 100 KB |
+   | When you read a message | one request to mark it read, after it has been open for a second | tiny |
    | Every 2 hours | sign in again | tiny |
 
    Nothing else runs on a timer.
@@ -64,7 +66,7 @@ Measured with 3,700 messages:
 
 | Action | Target | Now |
 |---|---|---|
-| Launch to a usable list | under 1 second | 1.5 to 2.5 seconds, accepted as it is |
+| Launch to a usable list | under 1 second | 1.2 to 1.6 seconds, accepted |
 | Open a synced message | under 50 ms | 3 ms to read it |
 | Search results while typing | under 50 ms | 3 ms to find them |
 
@@ -154,8 +156,11 @@ The repo is public, so the app reads releases without signing in and carries no 
 - The local database holds private mail. It is encrypted with a key protected by Windows
   (DPAPI), and signing out deletes it.
 - A password Domino rejects is sent once, not retried, so it cannot lock the account.
-- Message HTML is untrusted: sanitized, scripts off, no remote content, and links open in
-  the default browser.
+- Message HTML is untrusted. It is shown in a private-mode browser view with scripts off,
+  under a policy that blocks everything but the message itself. The app answers every request
+  the view makes, so nothing reaches the internet until the person asks for pictures, and
+  then only pictures over https. Web links open in the default browser; other kinds do
+  nothing.
 - Attachments are saved with the Windows "from the internet" mark, and never opened
   automatically.
 - Installers are unsigned, so SmartScreen may warn on first install.
@@ -164,6 +169,8 @@ The repo is public, so the app reads releases without signing in and carries no 
 
 1. Done: first-launch setup, sign in, inbox sync, encrypted local store, and a plain window
    with a list, search and message text.
-2. Reading: the full screen from the mockups, with formatted mail, sent mail and folders.
-3. Writing: reply, new message, attachments, undo send. Test non-ASCII text through MIME first.
-4. Installer and updates.
+2. Done: the reading screen, with formatted mail, the New group, sent mail, folders, saving
+   attachments, and marking mail read or unread.
+3. Flag, move and delete, with undo.
+4. Writing: reply, new message, attachments, drafts, undo send. Test non-ASCII text through MIME first.
+5. Installer and updates.

@@ -26,6 +26,8 @@ public sealed class DataFolder
     private string SettingsFile => Path.Combine(_path, "settings.json");
     private string KeyFile => Path.Combine(_path, "mail.key");
     private string LogFile => Path.Combine(_path, "log.txt");
+    /// <summary>Settings for the message view, which runs in private mode and keeps no mail here.</summary>
+    public string BrowserFolder => Path.Combine(_path, "browser");
     public string MailFile => Path.Combine(_path, "mail.db");
 
     public Account? LoadAccount()

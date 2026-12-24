@@ -15,9 +15,30 @@ public partial class SetupWindow : Window
         InitializeComponent();
         _data = data;
         _previous = previous;
-        if (previous != null) { Server.Text = previous.Server; User.Text = previous.User; }
+        if (previous != null)
+        {
+            Heading.Text = "Sign in to your mail";
+            Server.Text = previous.Server;
+            ServerName.Text = Uri.TryCreate(previous.Server, UriKind.Absolute, out var known) ? known.Host : previous.Server;
+            User.Text = previous.User;
+            KnownServer.Visibility = Visibility.Visible;
+            AskServer.Visibility = Visibility.Collapsed;
+        }
         if (problem != null) Say(problem);
-        Loaded += (_, _) => { if (previous != null) Password.Focus(); else { Server.Focus(); Server.CaretIndex = Server.Text.Length; } };
+        Loaded += (_, _) => { if (previous == null) FocusServer(); else if (previous.User == "") User.Focus(); else Password.Focus(); };
+    }
+
+    private void OnChangeServer(object sender, RoutedEventArgs e)
+    {
+        KnownServer.Visibility = Visibility.Collapsed;
+        AskServer.Visibility = Visibility.Visible;
+        FocusServer();
+    }
+
+    private void FocusServer()
+    {
+        Server.Focus();
+        Server.CaretIndex = Server.Text.Length;
     }
 
     private async void OnConnect(object sender, RoutedEventArgs e)
@@ -27,7 +48,7 @@ public partial class SetupWindow : Window
         if (!Uri.TryCreate(address, UriKind.Absolute, out var server) || server.Host == "" || !DominoClient.IsAllowed(server))
         {
             Say("Enter the server address, starting with https.");
-            Server.Focus();
+            OnChangeServer(sender, e);
             return;
         }
         if (User.Text.Trim() == "" || Password.Password == "") { Say("Enter your Domino user name and internet password."); return; }

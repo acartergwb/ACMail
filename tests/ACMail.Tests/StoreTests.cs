@@ -26,7 +26,7 @@ public sealed class StoreTests : IDisposable
     public void Nothing_readable_reaches_the_disk()
     {
         var store = new MailStore(File_, _key);
-        store.Save([Entry(1, "Zebra crossing")]);
+        store.Replace([Entry(1, "Zebra crossing")]);
         store.SaveContent(Entry(1).Unid, Content("Walrus sighting"));
         SqliteConnection.ClearAllPools();
         foreach (var file in Directory.GetFiles(_folder))
@@ -45,7 +45,7 @@ public sealed class StoreTests : IDisposable
     public void Lists_newest_first_in_pages()
     {
         var store = new MailStore(File_, _key);
-        store.Save(Enumerable.Range(1, 30).Select(n => Entry(n)));
+        store.Replace(Enumerable.Range(1, 30).Select(n => Entry(n)).ToList());
         Assert.Equal([Entry(20).Unid, Entry(19).Unid], store.List(10, 2).Select(m => m.Unid));
     }
 
@@ -53,9 +53,9 @@ public sealed class StoreTests : IDisposable
     public void Reports_only_real_changes()
     {
         var store = new MailStore(File_, _key);
-        Assert.True(store.Save([Entry(1, unread: true)]));
-        Assert.False(store.Save([Entry(1, unread: true)]));
-        Assert.True(store.Save([Entry(1)]));
+        Assert.True(store.Replace([Entry(1, unread: true)]));
+        Assert.False(store.Replace([Entry(1, unread: true)]));
+        Assert.True(store.Replace([Entry(1)]));
         Assert.False(store.List(0, 10)[0].Unread);
     }
 
@@ -63,7 +63,7 @@ public sealed class StoreTests : IDisposable
     public void Replace_drops_what_left_the_inbox_and_keeps_bodies()
     {
         var store = new MailStore(File_, _key);
-        store.Save([Entry(1, "Apple"), Entry(2, "Banana")]);
+        store.Replace([Entry(1, "Apple"), Entry(2, "Banana")]);
         store.SaveContent(Entry(2).Unid, Content("kept"));
         Assert.True(store.Replace([Entry(2, "Banana"), Entry(3, "Cherry")]));
         Assert.Equal([Entry(3).Unid, Entry(2).Unid], store.List(0, 10).Select(m => m.Unid));
@@ -72,10 +72,21 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void Replacing_the_newest_leaves_older_mail_alone()
+    {
+        var store = new MailStore(File_, _key);
+        store.Replace(Enumerable.Range(1, 6).Select(n => Entry(n)).ToList());
+        Assert.True(store.ReplaceNewest([Entry(7), Entry(6), Entry(4)]));
+        Assert.Equal(new[] { 7, 6, 4, 3, 2, 1 }.Select(n => Entry(n).Unid), store.List(0, 10).Select(m => m.Unid));
+        Assert.False(store.ReplaceNewest([]));
+        Assert.Equal(6, store.Count());
+    }
+
+    [Fact]
     public void Finds_words_in_subject_people_body_and_files()
     {
         var store = new MailStore(File_, _key);
-        store.Save([Entry(1, "Printer"), Entry(2, "Lunch")]);
+        store.Replace([Entry(1, "Printer"), Entry(2, "Lunch")]);
         Assert.Single(store.Search("print", 0, 10));
         store.SaveContent(Entry(2).Unid, Content("Meet at the harbor"));
         foreach (var typed in new[] { "harb", "lunch meet", "report.pdf", "sam@company" }) Assert.Equal(Entry(2).Unid, Assert.Single(store.Search(typed, 0, 10)).Unid);
@@ -88,7 +99,7 @@ public sealed class StoreTests : IDisposable
     public void A_damaged_or_foreign_copy_is_replaced_with_an_empty_one()
     {
         var data = new DataFolder(_folder);
-        data.OpenMail().Save([Entry(1)]);
+        data.OpenMail().Replace([Entry(1)]);
         Assert.Equal(1, data.OpenMail().Count());
         SqliteConnection.ClearAllPools();
         File.WriteAllBytes(Path.Combine(_folder, "mail.key"), [1, 2, 3]);
@@ -113,7 +124,7 @@ public sealed class StoreTests : IDisposable
         }
         finally { data.SignOut(account); }
         Assert.Null(PasswordStore.Read(account));
-        Assert.Null(data.LoadAccount());
-        Assert.Empty(Directory.GetFiles(_folder));
+        Assert.Equal(new Account(account.Server, "", ""), data.LoadAccount());
+        Assert.Equal(["settings.json"], Directory.GetFiles(_folder).Select(Path.GetFileName));
     }
 }

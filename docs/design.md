@@ -13,7 +13,7 @@ The first version is mail only. No calendar.
 - Send waits 10 seconds, with Undo. Mail cannot be recalled once Domino has it.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
-- Search is one box. It answers from the local copy, which holds the whole mailbox.
+- Search is one box. It answers from the local copy.
 - Addresses outside your own mail domain are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
@@ -30,8 +30,10 @@ ACMail ships with no server in it. The first screen asks for:
 It signs in once to prove they work before saving anything. The address and user name go in
 `%LocalAppData%\ACMail.Data\settings.json`, and the password goes in Windows Credential Manager.
 The mail domain used to mark outside addresses is read from the signed-in account, not
-typed in or built in. Settings has "Change server", which clears the saved password and the
-local mail first.
+typed in or built in.
+
+Signing out removes the password, the user name and the local mail, but keeps the server
+address, so it is entered once per computer. "Change server" on the sign-in screen replaces it.
 
 The data folder is separate from the install folder, so updates never touch it.
 
@@ -41,18 +43,28 @@ The window never waits for Domino. Everything on screen is read from a local SQL
 database, and a background sync keeps that database current.
 
 1. Launch: draw the list from SQLite, then sync.
-2. Sync: ask for the newest page of the inbox, compare UNIDs, fetch what is missing.
-3. Bodies: fetch the newest first, then the rest of the mailbox in the background, three
-   at a time to go easy on the server, so opening a message is a local read.
+2. Sync, to go easy on the server:
+
+   | When | Request | Size |
+   |---|---|---|
+   | Every 30 seconds | newest 50 rows of the inbox | about 25 KB, 0.1 seconds |
+   | At launch, then once an hour | the whole inbox list, to catch older mail that was deleted, moved or read elsewhere | about 2 MB for 3,700 messages, 1 second |
+   | When mail arrives | the text of each new message | a few KB each |
+   | Every 2 hours | sign in again | tiny |
+
+   Nothing else runs on a timer.
+3. Text: the newest 200 messages are downloaded, three at a time. Older ones are downloaded
+   when they are opened, then kept.
 4. Actions (read, flag, move, delete, send): change the local copy, queue the call, retry
    when offline, and put it back with a message if Domino refuses.
-5. Search: SQLite full-text index over subject, people and body.
+5. Search: SQLite full-text index. Subject, sender and preview cover the whole inbox. Full
+   text covers the messages that have been downloaded.
 
 Measured with 3,700 messages:
 
 | Action | Target | Now |
 |---|---|---|
-| Launch to a usable list | under 1 second | 1.5 to 2.5 seconds. **Missed** |
+| Launch to a usable list | under 1 second | 1.5 to 2.5 seconds, accepted as it is |
 | Open a synced message | under 50 ms | 3 ms to read it |
 | Search results while typing | under 50 ms | 3 ms to find them |
 
@@ -112,8 +124,7 @@ on a different server from the person's mail server.
 
 What this changes:
 
-- Server search cannot be relied on, so ACMail does not offer it. It copies the whole
-  mailbox in the background after the first page is on screen, and searches that.
+- Server search cannot be relied on, so ACMail does not offer it and searches its local copy.
 - No response carries a usable change marker, so the app cannot ask "what changed". It asks
   for the newest page often, and compares the whole list less often to catch mail that was
   deleted or moved somewhere else.

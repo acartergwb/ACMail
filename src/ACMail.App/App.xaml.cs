@@ -28,7 +28,7 @@ public partial class App : Application
         _data = new DataFolder(Environment.GetEnvironmentVariable("ACMAIL_DATA"));
 
         var account = _data.LoadAccount();
-        if (account != null && Uri.TryCreate(account.Server, UriKind.Absolute, out var server) && DominoClient.IsAllowed(server) && PasswordStore.Read(account) is { } password)
+        if (account is { User: not "" } && Uri.TryCreate(account.Server, UriKind.Absolute, out var server) && DominoClient.IsAllowed(server) && PasswordStore.Read(account) is { } password)
             ShowMail(account, new DominoClient(server, account.User, password));
         else ShowSetup(account, null);
     }

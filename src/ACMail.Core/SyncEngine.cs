@@ -7,14 +7,15 @@ public enum SyncState { Working, UpToDate, Offline, NeedsSignIn }
 public sealed record SyncStatus(SyncState State, string Text);
 
 /// <summary>
-/// Keeps the local copy current. Domino can't say what changed, so this asks for the newest
-/// page often and compares the whole inbox now and then. It only reads from Domino.
+/// Keeps the local copy current while going easy on the server. Every 30 seconds it asks for
+/// the newest 50 rows of the inbox. Once an hour it compares the whole list. It downloads the
+/// text of recent mail only; older mail is fetched when someone opens it. It only reads.
 /// </summary>
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
-    private const int NewestCount = 50, WholeInboxCount = 10_000, BodiesAtOnce = 3, BodyBatch = 30;
+    private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
     private const string SafeToDownload = "downloading keeps mail unread";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30), CompareEvery = TimeSpan.FromHours(1);
 
     private DateTime _lastCompare = DateTime.MinValue;
 
@@ -45,7 +46,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public async Task SyncOnceAsync(CancellationToken ct)
     {
         var newest = await domino.InboxAsync(0, NewestCount, ct);
-        if (store.Save(newest)) MailChanged?.Invoke();
+        if (store.ReplaceNewest(newest)) MailChanged?.Invoke();
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
@@ -94,7 +95,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     {
         var timer = Stopwatch.StartNew();
         int done = 0, failed = 0;
-        while (store.WithoutBody(BodyBatch, includeUnread) is { Count: > 0 } batch)
+        while (store.WithoutBody(RecentBodies, BodyBatch, includeUnread) is { Count: > 0 } batch)
         {
             Report(SyncState.Working, done == 0 ? "Getting messages" : $"Getting messages, {done:N0} so far");
             await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (unid, token) =>
@@ -112,7 +113,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             });
             MailChanged?.Invoke();
             // New mail comes first, even during a long first copy.
-            if (timer.Elapsed > CheckEvery) { log($"messages: {done} copied, {failed} failed, {timer.ElapsedMilliseconds} ms"); if (store.Save(await domino.InboxAsync(0, NewestCount, ct))) MailChanged?.Invoke(); timer.Restart(); }
+            if (timer.Elapsed > CheckEvery) { log($"messages: {done} copied, {failed} failed, {timer.ElapsedMilliseconds} ms"); if (store.ReplaceNewest(await domino.InboxAsync(0, NewestCount, ct))) MailChanged?.Invoke(); timer.Restart(); }
         }
         if (done + failed > 0) log($"messages: {done} copied, {failed} failed, finished");
     }

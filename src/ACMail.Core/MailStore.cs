@@ -55,21 +55,26 @@ public sealed class MailStore
 
     public int Count() => Read(c => Convert.ToInt32(Command(c, "SELECT count(*) FROM message").ExecuteScalar()));
 
-    /// <summary>Adds or updates rows from Domino. True when anything changed.</summary>
-    public bool Save(IEnumerable<InboxEntry> entries) => Write(c => SaveIn(c, entries));
-
-    /// <summary>Makes the local list match Domino's whole inbox, dropping mail that is no longer there.</summary>
+    /// <summary>Makes the local list match Domino's whole inbox, dropping mail that is no longer there. True when anything changed.</summary>
     public bool Replace(IReadOnlyCollection<InboxEntry> inbox) => Write(c =>
     {
-        var changed = SaveIn(c, inbox);
+        Run(c, "UPDATE message SET failures = 0 WHERE failures > 0");
+        return Match(c, inbox, long.MinValue);
+    });
+
+    /// <summary>The same for the newest part of the inbox only. Mail older than the oldest entry is left alone.</summary>
+    public bool ReplaceNewest(IReadOnlyCollection<InboxEntry> newest) =>
+        newest.Count > 0 && Write(c => Match(c, newest, newest.Min(e => e.Date).ToUnixTimeMilliseconds()));
+
+    private static bool Match(SqliteConnection c, IReadOnlyCollection<InboxEntry> entries, long after)
+    {
+        var changed = SaveIn(c, entries);
         Run(c, "CREATE TEMP TABLE IF NOT EXISTS keep (unid TEXT PRIMARY KEY); DELETE FROM keep;");
         using (var keep = Command(c, "INSERT OR IGNORE INTO keep VALUES ($unid)", ("$unid", "")))
-            foreach (var entry in inbox) { keep.Parameters[0].Value = entry.Unid; keep.ExecuteNonQuery(); }
-        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE unid NOT IN (SELECT unid FROM keep))");
-        var gone = Run(c, "DELETE FROM message WHERE unid NOT IN (SELECT unid FROM keep)");
-        Run(c, "UPDATE message SET failures = 0 WHERE failures > 0; DELETE FROM keep;");
-        return changed || gone > 0;
-    });
+            foreach (var entry in entries) { keep.Parameters[0].Value = entry.Unid; keep.ExecuteNonQuery(); }
+        Run(c, "DELETE FROM message_words WHERE rowid IN (SELECT id FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep))", ("$after", after));
+        return Run(c, "DELETE FROM message WHERE date > $after AND unid NOT IN (SELECT unid FROM keep)", ("$after", after)) > 0 || changed;
+    }
 
     private static bool SaveIn(SqliteConnection c, IEnumerable<InboxEntry> entries)
     {
@@ -100,11 +105,11 @@ public sealed class MailStore
         return changed > 0;
     }
 
-    /// <summary>The newest messages whose body is not here yet.</summary>
-    public IReadOnlyList<string> WithoutBody(int count, bool includeUnread) => Read(c =>
+    /// <summary>Messages without a body here yet, looking only at the <paramref name="newest"/> ones.</summary>
+    public IReadOnlyList<string> WithoutBody(int newest, int count, bool includeUnread) => Read(c =>
     {
-        using var command = Command(c, "SELECT unid FROM message WHERE has_body = 0 AND failures < $max AND (unread = 0 OR $all) ORDER BY date DESC, id DESC LIMIT $count",
-            ("$max", MaxFailures), ("$all", includeUnread ? 1 : 0), ("$count", count));
+        using var command = Command(c, "SELECT unid FROM (SELECT * FROM message ORDER BY date DESC, id DESC LIMIT $newest) WHERE has_body = 0 AND failures < $max AND (unread = 0 OR $all) LIMIT $count",
+            ("$newest", newest), ("$max", MaxFailures), ("$all", includeUnread ? 1 : 0), ("$count", count));
         using var r = command.ExecuteReader();
         var found = new List<string>();
         while (r.Read()) found.Add(r.GetString(0));

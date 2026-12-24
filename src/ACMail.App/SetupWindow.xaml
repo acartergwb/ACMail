@@ -4,10 +4,16 @@
         Title="ACMail" Width="460" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="14">
   <StackPanel Margin="40,32">
-    <TextBlock Text="Set up your mail" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
-    <Label Content="Domino REST API _address" Target="{Binding ElementName=Server}" Padding="0,0,0,6"/>
-    <TextBox x:Name="Server" MinHeight="40" VerticalContentAlignment="Center" Text="https://"/>
-    <TextBlock Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,6,0,18" Text="Ask whoever runs your Domino server. It must start with https."/>
+    <TextBlock x:Name="Heading" Text="Set up your mail" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+    <DockPanel x:Name="KnownServer" Margin="0,0,0,18" Visibility="Collapsed">
+      <Button DockPanel.Dock="Right" Content="Change server" Click="OnChangeServer"/>
+      <TextBlock x:Name="ServerName" Style="{StaticResource Quiet}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <StackPanel x:Name="AskServer">
+      <Label Content="Domino REST API _address" Target="{Binding ElementName=Server}" Padding="0,0,0,6"/>
+      <TextBox x:Name="Server" MinHeight="40" VerticalContentAlignment="Center" Text="https://"/>
+      <TextBlock Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,6,0,18" Text="Ask whoever runs your Domino server. It must start with https. You only enter it once."/>
+    </StackPanel>
     <Label Content="Domino _user name" Target="{Binding ElementName=User}" Padding="0,0,0,6"/>
     <TextBox x:Name="User" MinHeight="40" VerticalContentAlignment="Center" Margin="0,0,0,18"/>
     <Label Content="Internet _password" Target="{Binding ElementName=Password}" Padding="0,0,0,6"/>

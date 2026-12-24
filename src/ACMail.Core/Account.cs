@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace ACMail.Core;
 
-/// <summary>Who is signed in and where. Nothing here is secret, and there is no default server.</summary>
+/// <summary>Who is signed in and where. After signing out only the server is left. There is no default server.</summary>
 public sealed record Account(string Server, string User, string Email);
 
 /// <summary>
@@ -64,11 +64,14 @@ public sealed class DataFolder
         foreach (var file in new[] { KeyFile, MailFile, MailFile + "-wal", MailFile + "-shm" }) File.Delete(file);
     }
 
-    public void SignOut(Account account)
+    /// <summary>Removes the password, the name and the mail. The server address stays, since it rarely changes.</summary>
+    public Account SignOut(Account account)
     {
         PasswordStore.Delete(account);
         DeleteMail();
-        File.Delete(SettingsFile);
+        var server = new Account(account.Server, "", "");
+        SaveAccount(server);
+        return server;
     }
 
     /// <summary>Counts and timings only. Never mail, names, addresses or the server.</summary>

@@ -37,6 +37,13 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
         return new MessagePage(html, policy, !showPictures && OnlinePicture().IsMatch(content.Html));
     }
 
+    /// <summary>A message's HTML made safe to send on inside another one, without its own styles or embedded pictures.</summary>
+    public static string ForQuoting(string html, string text)
+    {
+        if (html == "" || Clean(html) is not var (_, body)) return "<div>" + WebUtility.HtmlEncode(text).Replace("\n", "<br>\r\n") + "</div>";
+        return EmbeddedPicture().Replace(body, "");
+    }
+
     private static (string Styles, string Body)? Clean(string html)
     {
         // Tags nested too deeply could crash the parser. Such a message is shown as text.
@@ -74,5 +81,6 @@ public sealed partial record MessagePage(string Html, string Policy, bool HasHid
 
     [GeneratedRegex(@"\bbackground(-color)?\s*[:=]|\bbgcolor\s*=", RegexOptions.IgnoreCase, 1000)] private static partial Regex Background();
     [GeneratedRegex(@"(src|background)\s*=\s*[""']?\s*(https?:)?//|url\(\s*[""']?\s*(https?:)?//", RegexOptions.IgnoreCase, 1000)] private static partial Regex OnlinePicture();
+    [GeneratedRegex(@"<img\b[^>]*\bsrc\s*=\s*[""']?(data|cid):[^>]*>", RegexOptions.IgnoreCase, 1000)] private static partial Regex EmbeddedPicture();
     [GeneratedRegex(@"https?://[^\s<>""']+[^\s<>""'.,;:!?)\]]", RegexOptions.IgnoreCase, 1000)] private static partial Regex Address();
 }

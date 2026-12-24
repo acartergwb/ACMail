@@ -1,13 +1,14 @@
 // Checks which Domino REST API mail calls a server supports, and how fast they are.
 // The password is typed here, kept in memory and never written or shown. The results file
 // holds statuses, timings, counts and field names, not mail content.
-// Usage: ApiProbe <https address> [results file] [--unread-and-folders]
+// Usage: ApiProbe <https address> [results file] [--unread-and-folders | --writing]
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using ACMail.Core;
 
 if (args.Length < 1 || !Uri.TryCreate(args[0].TrimEnd('/') + "/", UriKind.Absolute, out var server)
     || (server.Scheme != Uri.UriSchemeHttps && !server.IsLoopback))
@@ -32,7 +33,7 @@ var password = ReadHidden();
 Console.WriteLine();
 
 var login = await Call("sign in", HttpMethod.Post, "api/v1/auth", new JsonObject { ["username"] = user, ["password"] = password });
-password = "";
+if (!args.Contains("--writing")) password = "";
 if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 {
     Console.WriteLine("Sign-in failed. Nothing else was tried.");
@@ -41,6 +42,14 @@ if (login.Json?["bearer"]?.GetValue<string>() is not { } token)
 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
 const string Pim = "api/pim-v1/";
+if (args.Contains("--writing"))
+{
+    try { await Writing(); }
+    catch (DominoException e) { Note("stopped", e.Message); }
+    Save();
+    Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
+    return 0;
+}
 await Get("mailbox info", "info");
 
 if (args.Contains("--unread-and-folders"))
@@ -103,6 +112,106 @@ await ChangeOneMessage();
 Save();
 Console.WriteLine($"\nDone. Results: {Path.GetFullPath(resultsPath)}");
 return 0;
+
+// Uses ACMail's own sending code. Sends one email, to the person running this, after asking.
+async Task Writing()
+{
+    using var domino = new DominoClient(server, user, password);
+    password = "";
+    var me = await domino.SignInAsync();
+    Note("has a mail address", me.Contains('@'));
+
+    // Which column of the drafts list holds what. Only column names are reported.
+    var drafts = await Get("drafts", "drafts?count=50");
+    var known = new Dictionary<string, HashSet<string>>();
+    foreach (var row in Rows(drafts).OfType<JsonObject>().Take(4))
+    {
+        var draft = await Get("open a draft", "message/" + Id(row)) is { Json: JsonObject d } ? d : [];
+        foreach (var (column, value) in row)
+        {
+            var text = value?.ToString() ?? "";
+            var kind = text == "" ? "empty" : text == draft["Subject"]?.ToString() ? "SUBJECT" : text == draft["SendTo"]?.ToString() ? "SENDTO" : text == draft["$Abstract"]?.ToString() ? "ABSTRACT"
+                : DateTimeOffset.TryParse(text, out _) && text.Length > 9 ? "date" : value is JsonArray ? "list" : value!.GetValueKind().ToString();
+            (known.TryGetValue(column, out var kinds) ? kinds : known[column] = []).Add(kind);
+        }
+    }
+    foreach (var (column, kinds) in known) Note("drafts column " + column, string.Join(" ", kinds));
+    await Get("drafts, newest first by $62", "drafts?count=50&column=$62&direction=des");
+
+    // Accents and curly quotes, a file, and writing over a draft.
+    var mark = "ACMail test " + Random.Shared.Next(10000, 99999);
+    var subject = mark + " caf\u00e9 \u2013 \u201cquotes\u201d";
+    var body = "Accents: \u00e9 \u00fc \u00f1. Dash \u2013 and quotes \u201clike this\u201d.\nSecond line.";
+    var file = new OutgoingFile("r\u00e9sum\u00e9 test.txt", Encoding.UTF8.GetBytes("file content \u00e9"));
+    var mail = new OutgoingMail([me], [], [], mark + " first try", "First version.");
+    var unid = await domino.CreateDraftAsync(me, mail);
+    await domino.WriteDraftAsync(unid, me, mail, send: false);
+    mail = mail with { Subject = subject, Body = body, Files = [file] };
+    await domino.WriteDraftAsync(unid, me, mail, send: false);
+    var listed = await Get("drafts with the test in it", "drafts?count=200");
+    Note("draft is in the drafts list", Ids(listed).Contains(unid));
+    var item = (await Get("the draft as stored", "rawitem/" + unid)).Json as JsonObject;
+    Note("stored subject matches after writing over it", item?["Subject"]?.ToString() == subject);
+    Note("stored subject", (item?["Subject"]?.ToString() ?? "").Replace(mark, "").Trim());
+    Check("draft", await domino.MessageAsync(unid));
+    var other = new JsonObject { ["SendTo"] = new JsonArray(me, "nobody@company.example"), ["Subject"] = mark + " changed" };
+    await Call("change the people on a draft", HttpMethod.Put, Pim + "message/" + unid, other);
+    item = (await Get("the draft after that", "rawitem/" + unid)).Json as JsonObject;
+    Note("people can be changed", (item?["SendTo"]?.ToString() ?? "").Contains("nobody@company.example"));
+
+    // The changed draft names an address that doesn't exist, so it is deleted and never sent. That also shows where Trash is.
+    await domino.SetDeletedAsync(unid, true);
+    Note("deleted draft left the drafts list", !Ids(await Get("drafts after delete", "drafts?count=200")).Contains(unid));
+    var labels = Rows(await Get("folders with Domino's own", "labels?includeSystemLabels=true")).OfType<JsonObject>().ToList();
+    var system = labels.Where(l => (l["View"]?.ToString() ?? "").StartsWith('(')).ToList();
+    foreach (var l in system) Note("Domino view", $"{l["View"]} type {l["Type"]} folder {l["isFolder"]}");
+    var places = system.Where(l => Regex.IsMatch(l["View"]!.ToString(), "delet|trash", RegexOptions.IgnoreCase)).Select(l => l["FolderId"]!.ToString())
+        .Concat(["($SoftDeletions)", "$SoftDeletions", "($Trash)", "trash"]).Distinct();
+    foreach (var place in places)
+    {
+        var trash = await Get("trash as " + (place.Contains('$') || place == "trash" ? place : "its folder id"), $"messages/{Uri.EscapeDataString(place)}?count=200");
+        Note("holds the deleted draft", Ids(trash).Contains(unid));
+    }
+
+    Console.WriteLine($"\nNext, one real email goes out. It is sent to you and nobody else: {me}");
+    Console.WriteLine($"Subject: {mark} (some accents). It has one small text file.");
+    Console.Write("Type yes to send it, or just Enter to stop here: ");
+    if (!string.Equals(Console.ReadLine()?.Trim(), "yes", StringComparison.OrdinalIgnoreCase)) { Note("sent", false); return; }
+
+    mail = mail.WithoutRepeats();
+    var sentUnid = await domino.CreateDraftAsync(me, mail);
+    var timer = Stopwatch.StartNew();
+    await domino.WriteDraftAsync(sentUnid, me, mail, send: true);
+    Note("sending took, ms", timer.ElapsedMilliseconds);
+    Note("still in drafts after sending", Ids(await Get("drafts after sending", "drafts?count=200")).Contains(sentUnid));
+    var sent = (await domino.ListAsync(Folder.Sent, 0, 20)).FirstOrDefault(m => m.Subject.Contains(mark));
+    Note("in the sent list", sent != null);
+    if (sent != null) { Note("sent list shows the person", sent.Sender.Length > 3); Note("sent subject matches", sent.Subject == subject); }
+    MailEntry? arrived = null;
+    while (arrived == null && timer.Elapsed.TotalSeconds < 60)
+    {
+        await Task.Delay(3000);
+        arrived = (await domino.ListAsync(Folder.Inbox, 0, 20)).FirstOrDefault(m => m.Subject.Contains(mark));
+    }
+    Note("arrived after, ms", arrived == null ? -1 : timer.ElapsedMilliseconds);
+    if (arrived != null)
+    {
+        Note("arrived subject matches", arrived.Subject == subject);
+        var got = await domino.MessageAsync(arrived.Unid);
+        Check("arrived", got);
+        if (got.Attachments.Count > 0) Note("file arrives unchanged", (await domino.AttachmentAsync(arrived.Unid, got.Attachments[0])).SequenceEqual(file.Content));
+        await domino.SetDeletedAsync(arrived.Unid, true);
+    }
+    if (sent != null && sent.Unid != arrived?.Unid) await domino.SetDeletedAsync(sent.Unid, true);
+    Console.WriteLine("The test messages are now in your Trash.");
+
+    void Check(string which, MessageContent content)
+    {
+        Note($"{which}: accents and quotes intact", content.Text.Contains(body.Split('\n')[0]));
+        Note($"{which}: line break kept", content.Text.Contains("this\u201d.\nSecond line."));
+        Note($"{which}: file name", content.Attachments.Count == 0 ? "none" : content.Attachments[0]);
+    }
+}
 
 async Task UnreadAndFolders()
 {

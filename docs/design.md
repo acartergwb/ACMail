@@ -115,7 +115,10 @@ Versions of the API differ, so the app checks what a server supports instead of 
 | Open a message | `GET /message/{unid}` | 60 to 90 ms; five at once in about 160 ms |
 | Flag | `PATCH /messages` with `quickFlagOn`, `quickFlagOff` | Works, about 60 ms. A flagged message gains `FollowUpStatus` and `quickFlagStatus` |
 | Delete and undo | `PATCH /messages` with `softDeleteOn`, `softDeleteOff` | Works. Undo puts the message back in the inbox |
-| Drafts on the server | `GET /drafts` | Listing works |
+| Drafts on the server | `GET /drafts` | Works, but can't be sorted by every column. The columns are its own: `$55` date, `$60` subject, `$66` people |
+| Trash | `GET /messages/($SoftDeletions)` | Works. The columns are `$68` date, `$74` subject, `$102` sender |
+| Write and send | `POST /message`, then `PUT /message/{unid}/mime?send=true` | Works in under 0.1 seconds, delivered in about 3. Accents, curly quotes and file names arrive intact |
+| Change the people on a draft | `PUT /message/{unid}` | Fails, so every save or send makes a new draft and deletes the old one |
 | Folder list | `GET /labels` | Works but takes 2 seconds, so only in the background. `/labels/all` took 18 seconds: never call it |
 | Server search | `POST /search` | `FT` fails when the mailbox has no full-text index. `DQL` works, about 1.2 seconds |
 | Unread | `GET /inbox?unread=true` | Works, no slower. Adds `@unread` to each row. The spec lists it only for `/messages`, but `/inbox` accepts it. Marking read and unread reads back correctly |
@@ -134,10 +137,22 @@ What this changes:
 
 Problems seen in some versions of the API, to design around:
 
-- Non-ASCII text sent as JSON arrives garbled. Test the MIME path with UTF-8 instead.
+- Non-ASCII text sent as JSON arrives garbled. Always write the message as MIME, which is fine.
 - `replyTo` does nothing. Set `In-Reply-To` and `References` in the MIME.
 - Put recipients in the draft's `to`, `copyto` and `bccto` lists, never in `POST /mime`.
 - The signature in Notes cannot be read. ACMail keeps its own.
+
+## Writing
+
+- Work is saved on this computer a moment after typing stops, and goes to Drafts on Domino
+  when the person leaves it.
+- A message waits 10 seconds before anything leaves. Closing the app sends it first.
+- A send is never repeated. If the answer is lost, the person is told to check Sent, because
+  sending again could deliver it twice.
+- Bcc goes only in the draft's own list, never in the message.
+- Quoted mail is cleaned the same way as mail being read, without its embedded pictures.
+- Opening a draft made in Notes keeps its words but not its formatting. People Notes saved by
+  name only can't be read back, so the person is told who to add again.
 
 ## Updates
 
@@ -174,5 +189,7 @@ The repo is public, so the app reads releases without signing in and carries no 
    attachments, and marking mail read or unread.
 3. Done: flag, move and delete, with undo for 10 seconds (Ctrl+Z). The Flagged list holds
    flags set here, and flags set in Notes on messages whose text has been downloaded.
-4. Writing: reply, new message, attachments, drafts, undo send. Test non-ASCII text through MIME first.
+4. Done: writing. New messages, replies and forwards in plain text, with files, a signature,
+   drafts, name suggestions from mail on this computer, and 10 seconds to undo a send.
+   Later: bold, lists and other formatting.
 5. Installer and updates.

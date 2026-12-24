@@ -1,0 +1,14 @@
+<Window x:Class="ACMail.App.SignatureWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Signature" Width="460" Height="360" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="14">
+  <DockPanel Margin="24">
+    <TextBlock DockPanel.Dock="Top" Text="Added under every message you write." Style="{StaticResource Quiet}" Margin="0,0,0,12"/>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+      <Button x:Name="SaveSignature" Content="Save signature" Click="OnSave" Style="{StaticResource Primary}" Height="36" Width="140"/>
+    </StackPanel>
+    <TextBox x:Name="SignatureText" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" MaxLength="4000" AutomationProperties.Name="Signature"/>
+  </DockPanel>
+</Window>

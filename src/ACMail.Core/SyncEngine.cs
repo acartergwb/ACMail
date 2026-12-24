@@ -65,9 +65,18 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                 if (store.Replace(Folder.Inbox, inbox)) MailChanged?.Invoke();
                 _lastCompare = DateTime.UtcNow;
             }
-            var (inboxId, own) = await domino.FoldersAsync(ct);
-            store.SetFact(InboxId, inboxId);
-            store.SetFact(FolderList, JsonSerializer.Serialize(own));
+            try
+            {
+                var (inboxId, own) = await domino.FoldersAsync(ct);
+                store.SetFact(InboxId, inboxId);
+                store.SetFact(FolderList, JsonSerializer.Serialize(own));
+                await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
+            }
+            catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
+            {
+                // The inbox matters more than these. They are asked for again at the next full check.
+                log($"folders or drafts refused: {e.Problem}");
+            }
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }
@@ -170,6 +179,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public Task RestoreAsync(string unid, Folder to, CancellationToken ct) =>
         ChangeAsync(() => store.Restore(unid, to), () => domino.SetDeletedAsync(unid, false, ct), () => store.Delete(unid, to));
+
+    /// <summary>Takes a message out of the trash. Domino decides which list it goes back to, so the inbox is checked again.</summary>
+    public async Task PutBackAsync(string unid, CancellationToken ct)
+    {
+        await RestoreAsync(unid, Folder.Inbox, ct);
+        await FetchListAsync(Folder.Inbox, 0, NewestCount, ct);
+        MailChanged?.Invoke();
+    }
 
     /// <summary>Changes the local copy at once, then Domino, and puts the local copy back if Domino can't do it.</summary>
     private async Task ChangeAsync(Action here, Func<Task> there, Action back)

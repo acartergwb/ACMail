@@ -21,7 +21,7 @@ public partial class SettingsWindow : Window
     private static readonly KeyValuePair<string, string>[] Keys =
     [
         new("New message", "Ctrl+N"), new("Search mail", "Ctrl+K"), new("Check for mail", "F5"), new("Send", "Ctrl+Enter"), new("Undo", "Ctrl+Z"), new("Reply", "R"),
-        new("Reply all", "A"), new("Forward", "F"), new("Flag", "S"), new("Move", "M"), new("Mark read or unread", "U"), new("Delete", "Del")
+        new("Reply all", "A"), new("Forward", "F"), new("Flag", "S"), new("Move", "M"), new("Mark read or unread", "U"), new("Delete", "Del"), new("Select more", "Ctrl+click"), new("Select all", "Ctrl+A")
     ];
 
     private readonly DataFolder _data;

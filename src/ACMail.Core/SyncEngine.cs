@@ -231,47 +231,55 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         if (done + failed > 0) log($"messages: {done} copied, {failed} failed, finished");
     }
 
-    public Task SetUnreadAsync(string unid, bool on, CancellationToken ct) =>
-        ChangeAsync(() => store.SetUnread(unid, on), () => domino.SetUnreadAsync(unid, on, ct), () => store.SetUnread(unid, !on));
+    public Task SetUnreadAsync(IReadOnlyList<string> unids, bool on, CancellationToken ct) =>
+        ChangeAsync(unids, some => store.SetUnread(some, on), some => domino.SetUnreadAsync(some, on, ct), some => store.SetUnread(some, !on));
 
-    public Task SetFlaggedAsync(string unid, bool on, CancellationToken ct) =>
-        ChangeAsync(() => store.SetFlagged(unid, on), () => domino.SetFlaggedAsync(unid, on, ct), () => store.SetFlagged(unid, !on));
+    public Task SetFlaggedAsync(IReadOnlyList<string> unids, bool on, CancellationToken ct) =>
+        ChangeAsync(unids, some => store.SetFlagged(some, on), some => domino.SetFlaggedAsync(some, on, ct), some => store.SetFlagged(some, !on));
 
-    public Task MoveAsync(string unid, Folder from, Folder to, CancellationToken ct)
+    public Task MoveAsync(IReadOnlyList<string> unids, Folder from, Folder to, CancellationToken ct)
     {
         var id = to == Folder.Inbox ? store.Fact(InboxId) : to.Id;
         if (string.IsNullOrEmpty(id)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
-        return ChangeAsync(() => store.Move(unid, from, to), () => domino.MoveAsync(unid, id, ct), () => store.Move(unid, to, from));
+        return ChangeAsync(unids, some => store.Move(some, from, to), some => domino.MoveAsync(some, id, ct), some => store.Move(some, to, from));
     }
 
-    public Task DeleteAsync(string unid, Folder from, CancellationToken ct) =>
-        ChangeAsync(() => store.Delete(unid, from), () => domino.SetDeletedAsync(unid, true, ct), () => store.Restore(unid, from));
+    public Task DeleteAsync(IReadOnlyList<string> unids, Folder from, CancellationToken ct) =>
+        ChangeAsync(unids, some => store.Delete(some, from), some => domino.SetDeletedAsync(some, true, ct), some => store.Restore(some, from));
 
-    public Task RestoreAsync(string unid, Folder to, CancellationToken ct) =>
-        ChangeAsync(() => store.Restore(unid, to), () => domino.SetDeletedAsync(unid, false, ct), () => store.Delete(unid, to));
+    public Task RestoreAsync(IReadOnlyList<string> unids, Folder to, CancellationToken ct) =>
+        ChangeAsync(unids, some => store.Restore(some, to), some => domino.SetDeletedAsync(some, false, ct), some => store.Delete(some, to));
 
-    /// <summary>Takes a message out of the trash. Domino decides which list it goes back to, so the inbox is checked again.</summary>
-    public async Task PutBackAsync(string unid, CancellationToken ct)
+    /// <summary>Takes messages out of the trash. Domino decides which list each goes back to, so the inbox is checked again.</summary>
+    public async Task PutBackAsync(IReadOnlyList<string> unids, CancellationToken ct)
     {
-        await RestoreAsync(unid, Folder.Inbox, ct);
-        await FetchListAsync(Folder.Inbox, 0, NewestCount, ct);
+        await RestoreAsync(unids, Folder.Inbox, ct);
+        await FetchListAsync(Folder.Inbox, 0, Math.Max(NewestCount, unids.Count), ct);
         MailChanged?.Invoke();
     }
 
-    /// <summary>Changes the local copy at once, then Domino, and puts the local copy back if Domino can't do it.</summary>
-    private async Task ChangeAsync(Action here, Func<Task> there, Action back)
+    /// <summary>
+    /// Changes the local copy at once, then Domino, a part at a time. If Domino can't do it, the local
+    /// copy is put back for the messages that Domino hasn't changed.
+    /// </summary>
+    private async Task ChangeAsync(IReadOnlyList<string> unids, Action<IReadOnlyList<string>> here, Func<IReadOnlyList<string>, Task> there, Action<IReadOnlyList<string>> back)
     {
         Interlocked.Increment(ref _changing);
         Interlocked.Increment(ref _changes);
+        var done = 0;
         try
         {
-            here();
+            here(unids);
             MailChanged?.Invoke();
-            await there();
+            foreach (var part in unids.Chunk(DominoClient.MostAtOnce))
+            {
+                await there(part);
+                done += part.Length;
+            }
         }
         catch
         {
-            back();
+            back(unids.Skip(done).ToList());
             MailChanged?.Invoke();
             throw;
         }

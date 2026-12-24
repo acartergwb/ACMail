@@ -206,6 +206,9 @@ To try an install or update without touching the real app, build with another `A
   companies often have no record there but are members of groups, so they are taken from those.
   Groups also hold private addresses, so an address counts only when its domain matches a Notes
   organization that has members too.
+- Ctrl, Shift and Ctrl+A pick several messages, and a bar over the list acts on all of them.
+  Domino is sent up to 100 at a time. If one part fails, only the messages Domino hasn't
+  changed are put back. Undo touches only what changed. Deleting several asks first.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the
   list until the message itself is downloaded.

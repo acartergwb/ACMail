@@ -103,6 +103,16 @@
 
     <Grid x:Name="ListPart" Grid.Row="1" Grid.Column="1">
       <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
+      <!-- In place of the search box while several messages are picked. The focus stays in the list, where each button has a key. -->
+      <DockPanel x:Name="PickBar" Margin="9,0,10,0" VerticalAlignment="Center" Visibility="Collapsed">
+        <Button x:Name="ClearPicked" Focusable="False" Click="OnClearPicked" ToolTip="Clear selection (Esc)" AutomationProperties.Name="Clear selection" Style="{StaticResource IconOnly}" Width="34" Height="34"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/></Button>
+        <Button x:Name="PickDelete" Focusable="False" Click="OnPickDelete" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0" ToolTip="Delete (Del)" AutomationProperties.Name="Delete"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+        <Button x:Name="PickMove" Focusable="False" Click="OnPickMove" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0" ToolTip="Move (M)" AutomationProperties.Name="Move"><local:Icon Data="{StaticResource IconMove}"/></Button>
+        <Button x:Name="PickFlag" Focusable="False" Click="OnPickFlag" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0"><local:Icon x:Name="PickFlagIcon" Data="{StaticResource IconFlagged}"/></Button>
+        <Button x:Name="PickUnread" Focusable="False" Click="OnPickUnread" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0"><local:Icon x:Name="PickUnreadIcon" Data="{StaticResource IconRead}"/></Button>
+        <Button x:Name="PickPutBack" Focusable="False" Click="OnPickPutBack" DockPanel.Dock="Right" Content="Put back" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Height="34" Padding="12,0"/>
+        <TextBlock x:Name="PickCount" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,4,0" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
       <DockPanel x:Name="SearchLine" Margin="13,0,12,0" VerticalAlignment="Center">
         <Button x:Name="MenuButton" Click="OnMenu" ToolTip="Folders" AutomationProperties.Name="Folders" Style="{StaticResource IconOnly}" Width="32" Height="36" Margin="0,0,6,0" Visibility="Collapsed">
           <local:Icon Data="{StaticResource IconMenu}" Width="20" Height="20"/>
@@ -118,7 +128,6 @@
             <Grid>
               <TextBox x:Name="SearchBox" Style="{StaticResource Bare}" Padding="7,0" VerticalContentAlignment="Center" TextChanged="OnSearch" AutomationProperties.Name="Search mail"/>
               <DockPanel x:Name="SearchHint" Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                <TextBlock x:Name="SearchKeys" DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Quiet}" FontSize="12" VerticalAlignment="Center"/>
                 <TextBlock Text="Search mail" Style="{StaticResource Quiet}" FontSize="14"/>
               </DockPanel>
             </Grid>
@@ -133,10 +142,10 @@
         </DockPanel>
         <TextBlock x:Name="SearchNote" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="16,0,16,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <Grid>
-        <ListBox x:Name="Messages" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
+        <local:MailList x:Name="Messages" Style="{DynamicResource {x:Type ListBox}}" SelectionMode="Extended" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
                  VirtualizingPanel.VirtualizationMode="Recycling">
-          <ListBox.ItemContainerStyle>
+          <local:MailList.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
               <Setter Property="AutomationProperties.Name" Value="{Binding Message.Subject}"/>
               <!-- Left to itself, the list goes on laying rows out at their old width after it gets narrower, which cuts off the times. -->
@@ -162,8 +171,8 @@
                 </Setter.Value>
               </Setter>
             </Style>
-          </ListBox.ItemContainerStyle>
-          <ListBox.ItemTemplate>
+          </local:MailList.ItemContainerStyle>
+          <local:MailList.ItemTemplate>
             <DataTemplate>
               <DockPanel>
                 <Border Width="24"><Ellipse x:Name="Dot" Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,6,0,0" Visibility="Hidden"/></Border>
@@ -189,8 +198,8 @@
                 </DataTrigger>
               </DataTemplate.Triggers>
             </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+          </local:MailList.ItemTemplate>
+        </local:MailList>
           <TextBlock x:Name="ListNote" Style="{StaticResource Quiet}" FontSize="14" HorizontalAlignment="Center" Margin="32,48" TextWrapping="Wrap" TextAlignment="Center"/>
         </Grid>
       </DockPanel>
@@ -255,6 +264,10 @@
             <Border x:Name="BodyNote" Background="{DynamicResource Back}" Visibility="Collapsed"><TextBlock x:Name="BodyNoteText" Style="{StaticResource Quiet}" Margin="{DynamicResource PadNote}" TextWrapping="Wrap"/></Border>
           </Grid>
         </DockPanel>
+        <StackPanel x:Name="PickedNote" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32,0,32,60" Visibility="Collapsed">
+          <TextBlock x:Name="PickedText" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+          <TextBlock Text="The buttons over the list work on all of them." Foreground="{DynamicResource Second}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0"/>
+        </StackPanel>
         <StackPanel x:Name="Start" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32,0,32,60">
           <TextBlock Text="ACMail" FontFamily="Consolas" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
           <TextBlock x:Name="StartText" Text="Aidan's Custom Domino Mail Application" Foreground="{DynamicResource Second}" HorizontalAlignment="Center" Margin="0,2,0,26"/>

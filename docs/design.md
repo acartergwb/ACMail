@@ -205,8 +205,7 @@ To try an install or update without touching the real app, build with another `A
 | Width | Folders | List and message |
 |---|---|---|
 | 1080 and up | On show | Side by side |
-| 820 to 1080 | In a menu | Side by side |
-| 620 to 820 | On show | One place |
+| 620 to 1080 | On show | One place |
 | 420 to 620 | In a menu | One place |
 
 - The folder menu is a window of its own that borrows the sidebar, because the browser that

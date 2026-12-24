@@ -32,7 +32,7 @@ public sealed record Preferences
     public bool CountOnTaskbar { get; init; } = true;
     public int CheckSeconds { get; init; } = 30;
 
-    /// <summary>Set by dragging the borders. The list has a usual width for each size of window until then, written as 0.</summary>
+    /// <summary>Set by dragging the borders. The list has its usual width until then, written as 0.</summary>
     public double SidebarWidth { get; init; } = 212;
     public double ListWidth { get; init; }
 

@@ -7,12 +7,12 @@ using System.Windows.Input;
 namespace ACMail.App;
 
 /// <summary>
-/// Fits the window to its width. Wide: folders, list and message. Medium: folders move into a
-/// menu. Small: folders stay, and the message takes the place of the list. Thin: both.
+/// Fits the window to its width. As it gets narrower, first the message takes the place of the
+/// list, and then the folders move into a menu as well.
 /// </summary>
 public partial class MainWindow
 {
-    private const double Wide = 1080, Medium = 820, Small = 620;
+    private const double SideBySide = 1080, FoldersShown = 620;
     private const double SideMin = 180, SideMax = 320, ListMin = 280, PaneMin = 440, SharedMin = 400, KeyStep = 16;
     /// <summary>What the bar over a message needs beside the folder name on the Back button.</summary>
     private const double BarWithoutName = 395;
@@ -33,8 +33,8 @@ public partial class MainWindow
     {
         var width = Whole.ActualWidth;
         if (width == 0) return; // Not on screen yet.
-        _shared = width < Medium;
-        _hasMenu = width is < Small or >= Medium and < Wide;
+        _shared = width < SideBySide;
+        _hasMenu = width < FoldersShown;
         if (!_hasMenu) CloseMenu();
 
         _side = _hasMenu ? 0 : Math.Clamp(Chosen.SidebarWidth, SideMin, Math.Min(SideMax, width - (_shared ? SharedMin : ListMin + PaneMin)));
@@ -42,7 +42,7 @@ public partial class MainWindow
         SideSlot.Visibility = SideEdge.Visibility = When(!_hasMenu);
 
         var room = width - _side;
-        _list = _shared ? room : Math.Clamp(Chosen.ListWidth is var chosen and > 0 ? chosen : _hasMenu ? 330 : 384, ListMin, room - PaneMin);
+        _list = _shared ? room : Math.Clamp(Chosen.ListWidth is var chosen and > 0 ? chosen : 384, ListMin, room - PaneMin);
         ListColumn.Width = _shared ? new GridLength(1, GridUnitType.Star) : new GridLength(_list);
         PaneColumn.Width = _shared ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         ListEdge.Visibility = When(!_shared);
@@ -53,7 +53,7 @@ public partial class MainWindow
         Grid.SetColumn(Pane, _shared ? 1 : 2);
         Pane.Visibility = !_shared || over ? Visibility.Visible : Visibility.Hidden;
         ListPart.Visibility = over ? Visibility.Hidden : Visibility.Visible;
-        PaneBack.CornerRadius = new CornerRadius(_shared && _hasMenu ? 0 : 10, 0, 0, 0);
+        PaneBack.CornerRadius = new CornerRadius(_hasMenu ? 0 : 10, 0, 0, 0);
         PaneBack.BorderThickness = new Thickness(_shared ? 0 : 1, 1, 0, 0);
         // Otherwise the focus would stay behind in the hidden list, and keys such as R would do nothing.
         if (opened && _compose == null) Pane.Focus();

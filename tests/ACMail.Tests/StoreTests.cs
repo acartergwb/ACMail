@@ -93,7 +93,7 @@ public sealed class StoreTests : IDisposable
         store.Replace(Folder.Inbox, [Entry(2)]);
         Assert.Equal(0, store.UnreadCount(Folder.Inbox));
         Assert.Equal([Entry(9).Unid, Entry(1).Unid], store.List(projects, 0, 10).Select(m => m.Unid));
-        store.SetUnread(Entry(1).Unid, false);
+        store.SetUnread([Entry(1).Unid], false);
         Assert.Equal(0, store.UnreadCount(projects));
         store.Replace(projects, []);
         Assert.Single(store.Search("dana", 0, 10));

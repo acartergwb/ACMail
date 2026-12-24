@@ -5,7 +5,17 @@ namespace ACMail.Core;
 
 public sealed record StoredMessage(string Unid, string Subject, string Sender, DateTimeOffset Date, string Preview, bool Unread, bool Flagged, bool HasFiles = false);
 
-public sealed record Person(string Name, string Address, string ShortName = "");
+/// <param name="FullName">The name on a person's Notes mail, which can differ from the usual one, such as by a middle initial.</param>
+public sealed record Person(string Name, string Address, string ShortName = "", string FullName = "");
+
+public enum MailSort { Newest, Oldest, Sender, Subject }
+
+/// <summary>Which messages of a list to show, and in what order. Messages must pass everything that is set.</summary>
+public sealed record MailFilter(bool Unread = false, bool Flagged = false, bool Files = false, MailSort Sort = MailSort.Newest)
+{
+    public static readonly MailFilter None = new();
+    public bool HidesSome => Unread || Flagged || Files;
+}
 
 /// <summary>A message being written. <see cref="Unid"/> is set once a copy is on Domino.</summary>
 public sealed record Draft(long Id, string? Unid, OutgoingMail Mail, DateTimeOffset Changed);
@@ -17,13 +27,16 @@ public sealed class MailStore
     private const int MaxFailures = 3;
 
     /// <summary>Raise this when the tables or the way messages are read change. An older copy is emptied and filled again from Domino.</summary>
-    private const int Version = 6;
+    private const int Version = 7;
 
     /// <summary>Not a list on Domino: every message known to be flagged.</summary>
     public static readonly Folder Flagged = new("flagged", "Flagged");
 
     /// <summary>A name in place of an address, when one is known.</summary>
     private const string ShownSender = "CASE WHEN sender LIKE '%@%' THEN coalesce((SELECT name FROM colleague WHERE address = lower(sender)), (SELECT name FROM person WHERE address = lower(sender) AND name NOT LIKE '%@%'), sender) ELSE sender END";
+
+    /// <summary>What was downloaded is sure. Until then, the list says whether there are files.</summary>
+    private const string HasFiles = "(CASE WHEN has_body = 1 THEN attachments <> '[]' ELSE coalesce(has_files, 0) END)";
 
     private readonly string _connection;
     private readonly Lock _writing = new();
@@ -42,7 +55,7 @@ public sealed class MailStore
                 unid TEXT NOT NULL UNIQUE,
                 subject TEXT NOT NULL, sender TEXT NOT NULL, date INTEGER NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL, flagged INTEGER NOT NULL DEFAULT 0,
                 has_body INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
-                sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT, from_address TEXT, bcc TEXT);
+                sent_to TEXT, cc TEXT, message_id TEXT, html TEXT, text TEXT, attachments TEXT, from_address TEXT, bcc TEXT, has_files INTEGER);
             CREATE INDEX IF NOT EXISTS message_date ON message (date DESC, id DESC);
             -- Which lists a message is in. One message can be in several.
             CREATE TABLE IF NOT EXISTS place (folder TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (folder, id)) WITHOUT ROWID;
@@ -50,7 +63,7 @@ public sealed class MailStore
             CREATE VIRTUAL TABLE IF NOT EXISTS message_words USING fts5(subject, people, body);
             CREATE TABLE IF NOT EXISTS person (address TEXT PRIMARY KEY, name TEXT NOT NULL, seen INTEGER NOT NULL);
             -- The company directory. "person" holds people from mail on this computer, and how often each is on it.
-            CREATE TABLE IF NOT EXISTS colleague (address TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS colleague (address TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL, full TEXT NOT NULL);
             -- Unsent work, not a copy of anything on Domino. Never dropped when Version changes.
             CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY AUTOINCREMENT, unid TEXT, mail TEXT NOT NULL, changed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -60,20 +73,37 @@ public sealed class MailStore
         DropLost(c);
     }
 
-    public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count) => Read(c => Rows(c, $$"""
-        SELECT unid, subject, {{ShownSender}}, date, preview, unread, flagged, coalesce(attachments, '[]') <> '[]' FROM message
-        WHERE id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash'))
-        ORDER BY date DESC, id DESC LIMIT $count OFFSET $skip
-        """, ("$folder", folder.Id), ("$count", count), ("$skip", skip)));
+    /// <param name="keep">A message to list even if the filter would hide it, such as the one being read, which is no longer unread.</param>
+    public IReadOnlyList<StoredMessage> List(Folder folder, int skip, int count, MailFilter? filter = null, string? keep = null) => Read(c => Rows(c, $$"""
+        SELECT unid, subject, {{ShownSender}}, date, preview, unread, flagged, {{HasFiles}} FROM message
+        WHERE (id IN (SELECT id FROM place WHERE folder = $folder) OR ($folder = 'flagged' AND flagged = 1 AND id NOT IN (SELECT id FROM place WHERE folder = 'trash')))
+        {{Only(filter)}} ORDER BY {{Order(filter)}} LIMIT $count OFFSET $skip
+        """, ("$folder", folder.Id), ("$count", count), ("$skip", skip), ("$keep", keep ?? "")));
+
+    private static string Only(MailFilter? filter)
+    {
+        var all = new[] { filter is { Unread: true } ? "unread = 1" : "", filter is { Flagged: true } ? "flagged = 1" : "", filter is { Files: true } ? HasFiles : "" }.Where(p => p != "").ToList();
+        return all.Count == 0 ? "AND $keep = $keep" : $"AND (({string.Join(" AND ", all)}) OR unid = $keep)";
+    }
+
+    private static string Order(MailFilter? filter) => filter?.Sort switch
+    {
+        MailSort.Oldest => "date, id",
+        MailSort.Sender => ShownSender + " COLLATE NOCASE, date DESC, id DESC",
+        // Answers stay with what they answer.
+        MailSort.Subject => "trim(CASE WHEN subject LIKE 're:%' OR subject LIKE 'fw:%' THEN substr(subject, 4) WHEN subject LIKE 'fwd:%' THEN substr(subject, 5) ELSE subject END) COLLATE NOCASE, date DESC, id DESC",
+        _ => "date DESC, id DESC"
+    };
 
     /// <summary>Messages holding every word typed. Each word also matches longer words that start with it.</summary>
-    public IReadOnlyList<StoredMessage> Search(string typed, int skip, int count)
+    public IReadOnlyList<StoredMessage> Search(string typed, int skip, int count, MailFilter? filter = null, string? keep = null)
     {
         var words = typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).Select(w => $"\"{w.Replace("\"", "\"\"")}\"*").ToList();
         return words.Count == 0 ? [] : Read(c => Rows(c, $$"""
-            SELECT m.unid, m.subject, {{ShownSender}}, m.date, m.preview, m.unread, m.flagged, coalesce(m.attachments, '[]') <> '[]' FROM message_words w JOIN message m ON m.id = w.rowid
-            WHERE message_words MATCH $words AND m.id NOT IN (SELECT id FROM place WHERE folder = 'trash') ORDER BY m.date DESC, m.id DESC LIMIT $count OFFSET $skip
-            """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip)));
+            SELECT unid, subject, {{ShownSender}}, date, preview, unread, flagged, {{HasFiles}} FROM message
+            WHERE id IN (SELECT rowid FROM message_words WHERE message_words MATCH $words) AND id NOT IN (SELECT id FROM place WHERE folder = 'trash')
+            {{Only(filter)}} ORDER BY {{Order(filter)}} LIMIT $count OFFSET $skip
+            """, ("$words", string.Join(' ', words)), ("$count", count), ("$skip", skip), ("$keep", keep ?? "")));
     }
 
     public MessageContent? Content(string unid) => Read(c =>
@@ -111,9 +141,16 @@ public sealed class MailStore
     /// <summary>Drops the copy of what is on Domino, to be filled again. Unsent work stays.</summary>
     public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
 
-    public void SetUnread(string unid, bool unread) => Write(c => Run(c, "UPDATE message SET unread = $unread WHERE unid = $unid", ("$unid", unid), ("$unread", unread ? 1 : 0)));
+    public void SetUnread(IReadOnlyList<string> unids, bool unread) => Each(unids, "UPDATE message SET unread = $on WHERE unid = $unid", ("$on", unread ? 1 : 0));
 
-    public void SetFlagged(string unid, bool flagged) => Write(c => Run(c, "UPDATE message SET flagged = $flagged WHERE unid = $unid", ("$unid", unid), ("$flagged", flagged ? 1 : 0)));
+    public void SetFlagged(IReadOnlyList<string> unids, bool flagged) => Each(unids, "UPDATE message SET flagged = $on WHERE unid = $unid", ("$on", flagged ? 1 : 0));
+
+    private void Each(IReadOnlyList<string> unids, string sql, params (string, object)[] values) => Write(c =>
+    {
+        using var command = Command(c, sql, [("$unid", ""), .. values]);
+        foreach (var unid in unids) { command.Parameters[0].Value = unid; command.ExecuteNonQuery(); }
+        return true;
+    });
 
     public IReadOnlyList<string> FoldersOf(string unid) => Read(c =>
     {
@@ -124,14 +161,13 @@ public sealed class MailStore
         return found;
     });
 
-    public void Move(string unid, Folder from, Folder to) => Write(c =>
-    {
-        Run(c, "INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid", ("$to", to.Id), ("$unid", unid));
-        return Run(c, "DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid)", ("$from", from.Id), ("$unid", unid));
-    });
+    public void Move(IReadOnlyList<string> unids, Folder from, Folder to) => Each(unids, """
+        INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid;
+        DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid);
+        """, ("$to", to.Id), ("$from", from.Id));
 
-    public void Delete(string unid, Folder from) => Move(unid, from, Folder.Trash);
-    public void Restore(string unid, Folder to) => Move(unid, Folder.Trash, to);
+    public void Delete(IReadOnlyList<string> unids, Folder from) => Move(unids, from, Folder.Trash);
+    public void Restore(IReadOnlyList<string> unids, Folder to) => Move(unids, Folder.Trash, to);
 
     /// <summary>Makes a local list match the whole of Domino's, dropping mail that is no longer in it. True when anything changed.</summary>
     public bool Replace(Folder folder, IReadOnlyCollection<MailEntry> all) => Write(c =>
@@ -167,10 +203,10 @@ public sealed class MailStore
     {
         var changed = 0;
         using var save = Command(c, """
-            INSERT INTO message (unid, subject, sender, date, preview, unread) VALUES ($unid, $subject, $sender, $date, $preview, $unread)
-            ON CONFLICT (unid) DO UPDATE SET subject = $subject, sender = $sender, date = $date, preview = $preview, unread = $unread
-            WHERE subject <> $subject OR sender <> $sender OR date <> $date OR preview <> $preview OR unread <> $unread
-            """, ("$unid", ""), ("$subject", ""), ("$sender", ""), ("$date", 0L), ("$preview", ""), ("$unread", 0));
+            INSERT INTO message (unid, subject, sender, date, preview, unread, has_files) VALUES ($unid, $subject, $sender, $date, $preview, $unread, $files)
+            ON CONFLICT (unid) DO UPDATE SET subject = $subject, sender = $sender, date = $date, preview = $preview, unread = $unread, has_files = coalesce($files, has_files)
+            WHERE subject <> $subject OR sender <> $sender OR date <> $date OR preview <> $preview OR unread <> $unread OR coalesce($files, has_files) IS NOT has_files
+            """, ("$unid", ""), ("$subject", ""), ("$sender", ""), ("$date", 0L), ("$preview", ""), ("$unread", 0), ("$files", DBNull.Value));
         // Searchable by subject and sender at once, before the body arrives.
         using var index = Command(c, """
             INSERT INTO message_words (rowid, subject, people, body)
@@ -185,6 +221,7 @@ public sealed class MailStore
             save.Parameters["$date"].Value = e.Date.ToUnixTimeMilliseconds();
             save.Parameters["$preview"].Value = e.Preview;
             save.Parameters["$unread"].Value = e.Unread ? 1 : 0;
+            save.Parameters["$files"].Value = e.HasFiles is { } files ? files ? 1 : 0 : DBNull.Value;
             var saved = save.ExecuteNonQuery();
             put.Parameters["$unid"].Value = e.Unid;
             changed += put.ExecuteNonQuery() + saved;
@@ -223,17 +260,34 @@ public sealed class MailStore
             """, ("$unid", unid), ("$from", content.From));
     });
 
-    public void SaveDirectory(IReadOnlyCollection<Person> people) => Write(c =>
+    public void SaveDirectory(AddressBook book) => Write(c =>
     {
         var changed = Run(c, "DELETE FROM colleague");
-        using var add = Command(c, "INSERT OR IGNORE INTO colleague VALUES ($address, $name, $short)", ("$address", ""), ("$name", ""), ("$short", ""));
-        foreach (var p in people)
+        using var add = Command(c, "INSERT OR IGNORE INTO colleague VALUES ($address, $name, $short, $full)", ("$address", ""), ("$name", ""), ("$short", ""), ("$full", ""));
+        foreach (var p in book.Listed)
         {
-            (add.Parameters[0].Value, add.Parameters[1].Value, add.Parameters[2].Value) = (p.Address, p.Name, p.ShortName);
+            (add.Parameters[0].Value, add.Parameters[1].Value, add.Parameters[2].Value, add.Parameters[3].Value) = (p.Address, p.Name, p.ShortName, p.FullName);
             changed += add.ExecuteNonQuery();
         }
+        // A name from real mail is better than one worked out from an address.
+        foreach (var p in book.FromGroups)
+            changed += Run(c, "INSERT INTO person VALUES ($address, $name, 0) ON CONFLICT (address) DO UPDATE SET name = $name WHERE name LIKE '%@%' AND $name NOT LIKE '%@%'", ("$address", p.Address), ("$name", p.Name));
         return changed;
     });
+
+    /// <summary>The address of a person or group known by name. Null when it isn't known, or more than one has that name.</summary>
+    public string? AddressOf(string name) => Read(c =>
+    {
+        using var command = Command(c, "SELECT address FROM colleague WHERE name = $name COLLATE NOCASE OR full = $name COLLATE NOCASE LIMIT 2", ("$name", name));
+        using var r = command.ExecuteReader();
+        return r.Read() && r.GetString(0) is var address && !r.Read() ? address : null;
+    });
+
+    /// <summary>A message with addresses for everyone it has by name only, so that they can be answered.</summary>
+    public MessageContent WithAddresses(MessageContent content) => content with
+    {
+        To = MessageParser.WithAddresses(content.To, AddressOf), Cc = MessageParser.WithAddresses(content.Cc, AddressOf), Bcc = MessageParser.WithAddresses(content.Bcc, AddressOf)
+    };
 
     /// <summary>
     /// People whose name, address or short name has a word starting with what was typed. The company

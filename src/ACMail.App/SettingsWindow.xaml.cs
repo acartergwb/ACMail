@@ -21,7 +21,7 @@ public partial class SettingsWindow : Window
     private static readonly KeyValuePair<string, string>[] Keys =
     [
         new("New message", "Ctrl+N"), new("Search mail", "Ctrl+K"), new("Check for mail", "F5"), new("Send", "Ctrl+Enter"), new("Undo", "Ctrl+Z"), new("Reply", "R"),
-        new("Reply all", "A"), new("Forward", "F"), new("Flag", "S"), new("Move", "M"), new("Mark read or unread", "U"), new("Delete", "Del")
+        new("Reply all", "A"), new("Forward", "F"), new("Flag", "S"), new("Move", "M"), new("Mark read or unread", "U"), new("Delete", "Del"), new("Select more", "Ctrl+click"), new("Select all", "Ctrl+A")
     ];
 
     private readonly DataFolder _data;
@@ -53,6 +53,7 @@ public partial class SettingsWindow : Window
     public required Func<string, Task<string?>> UpdatePassword { get; init; }
     public required Action FreshCopy { get; init; }
     public bool SignOutWanted { get; private set; }
+    public bool UpdateWanted { get; private set; }
 
     /// <summary>Takes the whole window, with the pages along the top.</summary>
     private void FillWindow()
@@ -107,12 +108,13 @@ public partial class SettingsWindow : Window
                 Choice("Check for new mail every", "", now.CheckSeconds, (p, v) => p with { CheckSeconds = v }, [.. Preferences.CheckChoices.Select(s => (s < 60 ? $"{s} seconds" : s == 60 ? "1 minute" : $"{s / 60} minutes", s))]);
                 break;
             case "Account":
-                (WhoName.Text, WhoAddress.Text, Initials.Text) = (PersonName, _account.Email, MainWindow.Initials(PersonName));
+                (WhoName.Text, WhoAddress.Text) = (PersonName, _account.Email);
                 ServerName.Text = Uri.TryCreate(_account.Server, UriKind.Absolute, out var server) ? server.Host : _account.Server;
                 MailNote.Text = $"An encrypted copy, {Math.Max(1, _data.MailSize / 1_000_000).ToString("N0", CultureInfo.CurrentCulture)} MB. Get a fresh one if something looks wrong.";
                 break;
             case "About":
-                VersionNote.Text = $"Version {Program.Version}." + (App.UpdateReady is { } ready ? $" Version {ready} is ready: close Settings and press Restart to update." : "");
+                VersionNote.Text = $"Version {Program.Version}.";
+                if (App.UpdateReady is { } ready) ShowReady(ready);
                 break;
         }
         if (Options.Children.Count > 0) ((Border)Options.Children[^1]).BorderThickness = new Thickness(0);
@@ -201,12 +203,20 @@ public partial class SettingsWindow : Window
 
     // ---- about
 
+    private void ShowReady(string version)
+    {
+        VersionNote.Text = $"Version {Program.Version}. Version {version} is ready.";
+        UpdateCheckButton.Content = "Restart to update";
+    }
+
     private async void OnCheckUpdates(object sender, RoutedEventArgs e)
     {
+        if (App.UpdateReady != null) { UpdateWanted = true; Close(); return; }
         UpdateCheckButton.IsEnabled = false;
         VersionNote.Text = $"Version {Program.Version}. Checking.";
         var check = await App.CheckForUpdateAsync();
-        VersionNote.Text = $"Version {Program.Version}. " + (check.Version is { } ready ? $"Version {ready} is ready: close Settings and press Restart to update." : check.Problem ?? "You have the newest version.");
+        VersionNote.Text = $"Version {Program.Version}. {check.Problem ?? "You have the newest version."}";
+        if (check.Version is { } ready) ShowReady(ready);
         UpdateCheckButton.IsEnabled = true;
     }
 }

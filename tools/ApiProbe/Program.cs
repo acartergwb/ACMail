@@ -275,7 +275,7 @@ async Task Writing()
     Note("people can be changed", (item?["SendTo"]?.ToString() ?? "").Contains("nobody@company.example"));
 
     // The changed draft names an address that doesn't exist, so it is deleted and never sent. That also shows where Trash is.
-    await domino.SetDeletedAsync(unid, true);
+    await domino.SetDeletedAsync([unid], true);
     Note("deleted draft left the drafts list", !Ids(await Get("drafts after delete", "drafts?count=200")).Contains(unid));
     var labels = Rows(await Get("folders with Domino's own", "labels?includeSystemLabels=true")).OfType<JsonObject>().ToList();
     var system = labels.Where(l => (l["View"]?.ToString() ?? "").StartsWith('(')).ToList();
@@ -315,9 +315,9 @@ async Task Writing()
         var got = await domino.MessageAsync(arrived.Unid);
         Check("arrived", got);
         if (got.Attachments.Count > 0) Note("file arrives unchanged", (await domino.AttachmentAsync(arrived.Unid, got.Attachments[0])).SequenceEqual(file.Content));
-        await domino.SetDeletedAsync(arrived.Unid, true);
+        await domino.SetDeletedAsync([arrived.Unid], true);
     }
-    if (sent != null && sent.Unid != arrived?.Unid) await domino.SetDeletedAsync(sent.Unid, true);
+    if (sent != null && sent.Unid != arrived?.Unid) await domino.SetDeletedAsync([sent.Unid], true);
     Console.WriteLine("The test messages are now in your Trash.");
 
     void Check(string which, MessageContent content)

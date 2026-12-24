@@ -71,12 +71,18 @@ public static partial class MessageParser
             else if (GroupName(names[i]) is var group && group.Any(char.IsLetterOrDigit) && (paired || !names[i].StartsWith("CN=", StringComparison.OrdinalIgnoreCase))) all.Add(new GroupAddress(group));
         }
         if (!paired) foreach (var extra in addresses.Select(Mailbox).OfType<MailboxAddress>()) if (all.Mailboxes.All(m => !m.Address.Equals(extra.Address, StringComparison.OrdinalIgnoreCase))) all.Add(extra);
-        // Group names are quoted here, since MimeKit leaves them bare and "(West)" or a comma would then be lost.
-        return string.Join(", ", all.Select(a => a is GroupAddress ? MimeUtils.Quote(a.Name ?? "") + ":;" : a.ToString()));
+        return Written(all);
 
         static List<string> Values(JsonNode? field) => (field is JsonArray many ? many.Select(DominoClient.Text) : [DominoClient.Text(field)]).Where(v => v != "").ToList();
         static MailboxAddress? Mailbox(string text) => OutgoingMail.Address(text) is { } good ? MailboxAddress.Parse(good) : null;
     }
+
+    /// <summary>Group names are quoted here, since MimeKit leaves them bare and "(West)" or a comma would then be lost.</summary>
+    private static string Written(IEnumerable<InternetAddress> all) => string.Join(", ", all.Select(a => a is GroupAddress ? MimeUtils.Quote(a.Name ?? "") + ":;" : a.ToString()));
+
+    /// <summary>Fills in addresses for the people and groups a list has by name only, where they are known.</summary>
+    public static string WithAddresses(string list, Func<string, string?> addressOf) => InternetAddressList.TryParse(list, out var all)
+        ? Written(all.Select(a => a is GroupAddress { Name: { Length: > 0 } name } && addressOf(name) is { } address ? new MailboxAddress(name, address) : a)) : list;
 
     /// <summary>"All branches@COMPANY" without its Notes domain. A slash is part of a group's name, as in "A/P team", unless this is a person's full Notes name.</summary>
     private static string GroupName(string name) => name.StartsWith("CN=", StringComparison.OrdinalIgnoreCase) ? DisplayName(name) : WithoutDomain(name.Trim()) is ['"', .. var inside, '"'] ? inside : WithoutDomain(name.Trim());

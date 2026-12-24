@@ -111,6 +111,7 @@ public class ParserTests
         Assert.Equal(["All Branches|", "|lee@company.example"], Shown(To(new[] { "CN=Lee Park/O=Company", "All Branches" }, "lee@company.example")));
         Assert.Equal(["All Branches|"], Shown(To("All Branches", null)));
         Assert.Equal(["All Branches|"], Shown(To("All Branches@COMPANY", ".")));
+        Assert.Equal(["Everyone|"], Shown(To("Everyone", ".")));
         Assert.Equal(["Sales, \"East\"|"], Shown(To("Sales, \"East\"", ".")));
     }
 

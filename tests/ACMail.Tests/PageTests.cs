@@ -6,7 +6,7 @@ namespace ACMail.Tests;
 
 public class PageTests
 {
-    private static readonly PageColors Colors = new("#202126", "#DCDEE4", "#48C78E");
+    private static readonly PageColors Colors = new("#202126", "#DCDEE4", "#48C78E", "#34363c");
     private static MessagePage Page(string html, string text = "", bool pictures = false) => MessagePage.Build(new("", "", "", "", html, text, []), Colors, pictures);
 
     [Fact]

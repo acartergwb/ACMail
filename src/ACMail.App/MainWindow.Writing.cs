@@ -86,7 +86,7 @@ public partial class MainWindow
         try
         {
             // Always read again: it may have been changed in Notes.
-            var content = await Task.Run(() => _domino.MessageAsync(message.Unid, _closing.Token));
+            var content = await Task.Run(async () => _store.WithAddresses(await _domino.MessageAsync(message.Unid, _closing.Token)));
             if (await FilesAsync(message.Unid, content) is { } files && _folder == Folder.Drafts && _compose == null && (Messages.SelectedItem as MailRow)?.Message.Unid == message.Unid)
             {
                 var draft = OutgoingMail.FromDraft(message.Subject, content, files);
@@ -194,7 +194,7 @@ public partial class MainWindow
 
     private async Task DeleteDraftAsync(string unid)
     {
-        if (await TryAsync(() => _sync.DeleteAsync(unid, Folder.Drafts, _closing.Token))) await RefreshAsync(Folder.Drafts);
+        if (await TryAsync(() => _sync.DeleteAsync([unid], Folder.Drafts, _closing.Token))) await RefreshAsync(Folder.Drafts);
     }
 
     private async Task RefreshAsync(Folder folder)
@@ -297,7 +297,7 @@ public partial class MainWindow
                     "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 (_closingDown, App.Quitting, App.AfterUpdate) = (false, false, AfterUpdate.StayClosed);
-                UpdateButton.IsEnabled = true;
+                if (_update != null) _update.IsEnabled = true;
                 return;
             }
         }

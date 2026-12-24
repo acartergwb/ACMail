@@ -9,10 +9,11 @@ public partial class App : Application
 {
     private static readonly Dictionary<string, (string Light, string Dark)> Palette = new()
     {
-        ["Back"] = ("#F1F2F5", "#18181C"), ["Surface"] = ("#FFFFFF", "#202126"), ["Line"] = ("#D5D8DE", "#3A3C42"),
+        ["Back"] = ("#F1F2F5", "#18181C"), ["Surface"] = ("#FFFFFF", "#202126"), ["Line"] = ("#D9DCE2", "#34363C"), ["Raised"] = ("#E8EAEE", "#2F3036"),
         ["Text"] = ("#1B1C21", "#DCDEE4"), ["Second"] = ("#555963", "#A3A6AF"), ["Selected"] = ("#E3E6EB", "#33353D"), ["Hover"] = ("#ECEEF2", "#292A30"),
         ["Accent"] = ("#14724A", "#48C78E"), ["OnAccent"] = ("#FFFFFF", "#0C1C14"),
-        ["Warn"] = ("#6B4C00", "#EBC765"), ["WarnBack"] = ("#FBF0D0", "#3B3218"), ["AccentBack"] = ("#DAF0E5", "#1E3C30"), ["Bad"] = ("#A32020", "#F08A8A")
+        ["Warn"] = ("#6B4C00", "#EBC765"), ["WarnBack"] = ("#FBF0D0", "#3B3218"), ["AccentBack"] = ("#DAF0E5", "#1E3C30"), ["Bad"] = ("#A32020", "#F08A8A"),
+        ["Flag"] = ("#CC2F2F", "#F4645F"), ["Shade"] = ("#6B1B1C21", "#9E08080A")
     };
 
     private DataFolder _data = null!;
@@ -66,6 +67,7 @@ public partial class App : Application
         var last = _current;
         _current = next;
         next.Closed += (_, _) => { if (_current == next) Shutdown(); };
+        TitleBar.Match(next);
         next.Show();
         last?.Close();
     }
@@ -73,7 +75,7 @@ public partial class App : Application
     /// <summary>Raised after Windows switches between light and dark.</summary>
     public event Action? ColorsChanged;
 
-    public PageColors PageColors => new(Css("Surface"), Css("Text"), Css("Accent"));
+    public PageColors PageColors => new(Css("Back"), Css("Text"), Css("Accent"));
 
     private string Css(string name) => ((SolidColorBrush)Resources[name]).Color is var c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : "";
 

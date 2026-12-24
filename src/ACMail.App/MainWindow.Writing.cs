@@ -68,7 +68,8 @@ public partial class MainWindow
             if (_store.Drafts().FirstOrDefault(d => LocalId + d.Id == message.Unid) is { } local) StartCompose(local.Mail, false, local.Id, local.Unid);
             return;
         }
-        ReaderNote.Text = "Getting this draft.";
+        var usual = StartText.Text;
+        StartText.Text = "Getting this draft.";
         try
         {
             // Always read again: it may have been changed in Notes.
@@ -84,7 +85,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) { }
         catch (DominoException e) { Show(new SyncStatus(SyncState.Offline, "The draft could not be opened. " + e.Message)); }
-        finally { ReaderNote.Text = "Pick a message to read it here."; }
+        finally { StartText.Text = usual; }
     }
 
     /// <summary>The files on a message. Null, with the reason on show, when one can't be fetched: going on without it would lose it quietly.</summary>
@@ -116,19 +117,18 @@ public partial class MainWindow
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;
-        view.SignatureRequested += () => EditSignature(view);
         if (isReply && _open != null) { ReplySlot.Content = view; return; }
         Reader.Visibility = Visibility.Hidden;
-        ReaderNote.Visibility = Visibility.Hidden;
+        Start.Visibility = Visibility.Hidden;
         ComposeSlot.Content = view;
         ComposeSlot.Visibility = Visibility.Visible;
     }
 
-    private void EditSignature(ComposeView view)
+    private void EditSignature(ComposeView? view)
     {
         var window = new SignatureWindow(_data.Signature) { Owner = this };
         if (window.ShowDialog() != true) return;
-        view.ReplaceSignature(_data.Signature, window.Signature);
+        view?.ReplaceSignature(_data.Signature, window.Signature);
         _data.Signature = window.Signature;
     }
 
@@ -148,7 +148,7 @@ public partial class MainWindow
         _compose = null;
         ReplySlot.Content = ComposeSlot.Content = null;
         ComposeSlot.Visibility = Visibility.Collapsed;
-        (Reader.Visibility, ReaderNote.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        (Reader.Visibility, Start.Visibility) = _open == null ? (Visibility.Hidden, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
     }
 
     /// <summary>Leaves the message being written. If anything was written, it goes to Drafts on Domino.</summary>

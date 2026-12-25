@@ -42,7 +42,7 @@
                 <TextBlock x:Name="MoveTooText" DockPanel.Dock="Right" Text="Move these too" FontSize="13" VerticalAlignment="Center" Margin="12,0,10,0"/>
                 <TextBlock x:Name="MatchText" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
               </DockPanel>
-              <ListBox x:Name="MatchList" MaxHeight="108" Background="Transparent" BorderThickness="0" Padding="0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Messages that match">
+              <ListBox x:Name="MatchList" VirtualizingPanel.ScrollUnit="Pixel" MaxHeight="108" Background="Transparent" BorderThickness="0" Padding="0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Messages that match">
                 <ListBox.ItemContainerStyle>
                   <Style TargetType="ListBoxItem">
                     <Setter Property="Focusable" Value="False"/>

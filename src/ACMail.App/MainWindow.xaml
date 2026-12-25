@@ -93,7 +93,7 @@
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <Grid>
-        <ListBox x:Name="OwnFolders" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnFolderMenu" AutomationProperties.Name="Your folders"
+        <ListBox x:Name="OwnFolders" VirtualizingPanel.ScrollUnit="Pixel" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnFolderMenu" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
       </Grid>
@@ -150,7 +150,7 @@
         <Grid>
         <local:MailList x:Name="Messages" Style="{DynamicResource {x:Type ListBox}}" SelectionMode="Extended" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnRowMenu" Background="Transparent" BorderThickness="0" Padding="6,0,6,6" SelectionChanged="OnSelect" PreviewKeyDown="OnListKey" KeyDown="OnMessageKey" AutomationProperties.Name="Messages"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.ScrollChanged="OnScroll" IsTextSearchEnabled="False"
-                 VirtualizingPanel.VirtualizationMode="Recycling">
+                 VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
           <local:MailList.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
               <Setter Property="AutomationProperties.Name" Value="{Binding Message.Subject}"/>

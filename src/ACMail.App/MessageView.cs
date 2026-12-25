@@ -26,6 +26,7 @@ internal sealed class MessageView(WebView2 browser, string folder)
         browser.CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = folder, IsInPrivateModeEnabled = true };
         await browser.EnsureCoreWebView2Async();
         var core = browser.CoreWebView2;
+        browser.AllowExternalDrop = false; // A file dropped here would open in place of the message.
         core.Settings.IsScriptEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreHostObjectsAllowed = false;

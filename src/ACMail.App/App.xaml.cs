@@ -17,6 +17,7 @@ public partial class App : Application
         ["Text"] = ("#1B1C21", "#DCDEE4"), ["Second"] = ("#555963", "#A3A6AF"), ["Selected"] = ("#E3E6EB", "#33353D"), ["Hover"] = ("#ECEEF2", "#292A30"),
         ["Accent"] = ("#14724A", "#48C78E"), ["OnAccent"] = ("#FFFFFF", "#0C1C14"),
         ["Warn"] = ("#6B4C00", "#EBC765"), ["WarnBack"] = ("#FBF0D0", "#3B3218"), ["AccentBack"] = ("#DAF0E5", "#1E3C30"), ["Bad"] = ("#B3261E", "#FF7272"),
+        ["Blue"] = ("#1F5FBF", "#7FB2FF"), ["Purple"] = ("#7A3FB0", "#C79BFF"), ["Orange"] = ("#A84E0A", "#F5A35C"),
         ["Flag"] = ("#CC2F2F", "#F4645F"), ["Danger"] = ("#B3261E", "#CF3636"), ["OnDanger"] = ("#FFFFFF", "#FFFFFF"), ["Shade"] = ("#6B1B1C21", "#9E08080A")
     };
 

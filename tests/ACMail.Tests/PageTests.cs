@@ -71,6 +71,7 @@ public class PageTests
     [InlineData("..\\..\\Startup\\run.exe", "run.exe")]
     [InlineData("a/b:c?.pdf", "b_c_.pdf")]
     [InlineData("..", "attachment")]
+    [InlineData("invoice\u202Efdp.exe", "invoice_fdp.exe")]
     public void File_names_cannot_choose_a_folder(string sent, string safe) => Assert.Equal(safe, SafeFile.Name(sent));
 
     [Fact]

@@ -249,8 +249,8 @@
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Button Click="OnSaveFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" ToolTip="Save this file" AutomationProperties.Name="{Binding}">
-                    <DockPanel><local:Icon Data="{StaticResource IconClip}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
+                  <Button Click="OnFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" AutomationProperties.Name="{Binding}">
+                    <DockPanel><local:FileIcon File="{Binding}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
                   </Button>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

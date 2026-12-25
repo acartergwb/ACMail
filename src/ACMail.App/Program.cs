@@ -35,10 +35,13 @@ public static class Program
         using var only = new OnlyCopy(DataPath);
         if (!only.IsFirst) { if (!hidden) only.ShowOther(); return; }
 
+        var data = OpenData();
+        data.RemoveOpened();
         var app = new App { StartHidden = hidden };
         only.WhenAsked(() => app.Dispatcher.InvokeAsync(app.ShowCurrent));
         app.InitializeComponent();
         app.Run();
+        data.RemoveOpened();
         if (!app.WindowsIsClosing) Updates.InstallWaiting(app.AfterUpdate);
     }
 }

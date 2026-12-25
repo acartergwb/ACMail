@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         (_data, _account, _domino) = (data, account, domino);
         _store = data.OpenMail();
-        _sync = new SyncEngine(domino, _store, data.Log);
+        _sync = new SyncEngine(domino, _store, data.Log) { Rules = data.LoadRules() };
         _view = new MessageView(Browser, data.BrowserFolder);
         _outbox = new Outbox(domino, _store, account.Email);
         _sendTimer.Tick += (_, _) => SendNow();
@@ -233,12 +233,13 @@ public partial class MainWindow : Window
                 // Drafts Domino doesn't have yet come first, in place of any older copy of them.
                 found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
             string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
+            var unread = _store.UnreadIn();
             List<FolderRow> all =
             [
                 new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged, Count(_store.FlaggedCount())),
                 new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
             ];
-            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, IsOwn: true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen));
+            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, Count(unread.GetValueOrDefault(f.Id)), true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen));
         });
         if (load != _loads) return;
         ShowCount(fresh);
@@ -364,7 +365,8 @@ public partial class MainWindow : Window
     public async void OpenAlerted()
     {
         var unid = _alerted;
-        (_folder, _filter) = (Folder.Inbox, MailFilter.None);
+        // A rule may have moved it by now.
+        (_folder, _filter) = (unid != null && HomeOf(unid) is { } home ? home : Folder.Inbox, MailFilter.None);
         _wanted = PageSize;
         if (SearchBox.Text != "") SearchBox.Text = "";
         await ReloadAsync();
@@ -638,7 +640,7 @@ public partial class MainWindow : Window
     private Task MoveAsync(StoredMessage message, Folder from, Folder to) =>
         LeaveListAsync(message, () => _sync.MoveAsync([message.Unid], from, to, _closing.Token), $"Moved to {to.Name}", () => _sync.MoveAsync([message.Unid], to, from, _closing.Token));
 
-    private static MenuItem Item(string text, string? icon, Action chosen)
+    internal static MenuItem Item(string text, string? icon, Action chosen)
     {
         // A text block, because a header given as text would take an underscore for a shortcut key.
         var item = new MenuItem { Header = new TextBlock { Text = text }, Icon = icon == null ? null : new Icon { Data = (Geometry)Application.Current.FindResource("Icon" + icon) } };
@@ -648,7 +650,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Opens a menu at a place worked out from the sizes of the menu and of what it belongs to. Left to itself, Windows picks the side by a system setting.</summary>
-    private static void ShowMenu(FrameworkElement from, Func<Size, Size, Point> place, IEnumerable<object> items)
+    internal static void ShowMenu(FrameworkElement from, Func<Size, Size, Point> place, IEnumerable<object> items)
     {
         var menu = new ContextMenu { PlacementTarget = from, Placement = PlacementMode.Custom, CustomPopupPlacementCallback = (menu, target, _) => [new(place(menu, target), PopupPrimaryAxis.None)], ItemsSource = items, FontSize = 14 };
         menu.SetResourceReference(BackgroundProperty, "Raised");
@@ -658,7 +660,8 @@ public partial class MainWindow : Window
 
     private void OnNewFolder(object sender, RoutedEventArgs e)
     {
-        if (NewFolder() is not null) ShowToast("Folder created", null);
+        _justMoved = null;
+        if (NewFolder() is not null && _justMoved == null) ShowToast("Folder created", null);
     }
 
     /// <summary>Asks for a name and makes the folder. Null when that didn't happen, or Domino hasn't listed it yet.</summary>
@@ -666,13 +669,21 @@ public partial class MainWindow : Window
     {
         CloseMenu();
         Folder? made = null;
-        new FolderNameWindow(this, "New folder", "Create folder", "", async name =>
+        var (exists, asked) = (false, false);
+        var window = new FolderWindow(this, "New folder", "Create folder", "", async choice =>
         {
-            if (SyncEngine.FolderNameProblem(name, SyncEngine.Folders(_store)) is { } problem) return problem;
-            try { made = await Task.Run(() => _sync.CreateFolderAsync(name, _closing.Token)); return null; }
-            catch (OperationCanceledException) { return null; }
-            catch (DominoException e) { return "The folder was not made. " + e.Message; }
-        }).ShowDialog();
+            if (!exists)
+            {
+                if (SyncEngine.FolderNameProblem(choice.Name, SyncEngine.Folders(_store)) is { } problem) return new(problem);
+                try { made = await Task.Run(() => _sync.CreateFolderAsync(choice.Name, _closing.Token)); exists = true; }
+                catch (OperationCanceledException) { return null; }
+                catch (DominoException e) { return new("The folder was not made. " + e.Message); }
+            }
+            asked = choice.Rules is { Rules.Count: > 0 };
+            return made != null && choice.Rules is { Rules.Count: > 0 } ? await SaveRulesAsync(made, choice) : null;
+        }, RulesFor(null));
+        window.ShowDialog();
+        if (exists && made == null) ShowToast(asked ? "Folder created. Domino hasn't listed it yet, so add its rules in a minute." : "Folder created", null);
         return made;
     }
 

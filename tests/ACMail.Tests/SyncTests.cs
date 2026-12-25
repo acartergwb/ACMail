@@ -505,4 +505,149 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(100, _store.FlaggedCount());
         Assert.Equal(100, _domino.Inbox.Count(m => m.Flagged));
     }
+
+    // ---- rules
+
+    private Folder Projects => SyncEngine.Folders(_store).First();
+    private void Sort(string folder, bool read, params Rule[] rules) => _sync.Rules = new Dictionary<string, FolderRules>(_sync.Rules) { [folder] = new(false, read, rules) };
+    private static Rule Says(string words) => new(RuleField.Text, false, [words]);
+    private string Arrive(int number) { _domino.Inbox.Add(new(number) { Unread = true }); return number.ToString("X32"); }
+
+    [Fact]
+    public async Task Rules_move_new_mail_and_leave_what_was_there()
+    {
+        var told = new List<string>();
+        _sync.MailArrived += mail => told.AddRange(mail.Select(m => m.Unid));
+        await _sync.SyncOnceAsync(Ct);
+        // This also matches messages 50 and 51, which were here first.
+        Sort("F1", false, Says("message 5"));
+        var (moved, stays) = (Arrive(500), Arrive(600));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal([moved], _domino.Projects.Select(m => m.Unid));
+        Assert.Equal(["F1"], _store.FoldersOf(moved));
+        Assert.Equal(["inbox"], _store.FoldersOf(stays));
+        Assert.True(_domino.Projects.Single().Unread);
+        Assert.Equal([stays, moved], told.OrderDescending());
+        Assert.Equal(1, _store.UnreadIn()["F1"]);
+    }
+
+    [Fact]
+    public async Task Mail_a_rule_marks_read_is_not_announced()
+    {
+        var told = 0;
+        _sync.MailArrived += _ => told++;
+        await _sync.SyncOnceAsync(Ct);
+        Sort("F1", true, Says("message 500"));
+        Arrive(500);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((false, 0, 0), (_domino.Projects.Single().Unread, told, _store.UnreadIn()["F1"]));
+    }
+
+    [Fact]
+    public async Task Mail_moved_back_to_the_inbox_stays_there()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        Sort("F1", false, Says("message"));
+        var unid = Arrive(500);
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.MoveAsync([unid], Projects, Folder.Inbox, Ct);
+        await _sync.SyncOnceAsync(Ct);
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_domino.Projects);
+    }
+
+    [Fact]
+    public async Task Mail_from_a_folder_put_in_the_inbox_is_not_new()
+    {
+        _domino.Projects.Add(new(500));
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.FetchListAsync(Projects, 0, 50, Ct);
+        Sort("F1", false, Says("message"));
+        await _sync.MoveAsync([500.ToString("X32")], Projects, Folder.Inbox, Ct);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_domino.Projects);
+    }
+
+    [Fact]
+    public async Task Mail_that_came_while_closed_is_sorted_at_the_next_start()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        for (var n = 500; n < 570; n++) Arrive(n);
+        var next = Engine();
+        next.Rules = new Dictionary<string, FolderRules> { ["F1"] = new(false, false, [new(RuleField.Subject, false, ["Subject 5"])]) };
+        await next.SyncOnceAsync(Ct);
+        Assert.Equal((70, 120), (_domino.Projects.Count, _domino.Inbox.Count));
+    }
+
+    [Fact]
+    public async Task A_rule_that_fails_is_tried_again()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        Sort("F1", false, Says("message 500"));
+        Arrive(500);
+        _domino.Before = r => r.Method == HttpMethod.Patch ? new(HttpStatusCode.InternalServerError) : null;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_domino.Projects);
+        Assert.Equal(["inbox"], _store.FoldersOf(500.ToString("X32")));
+        _domino.Before = _ => null;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Single(_domino.Projects);
+    }
+
+    [Fact]
+    public async Task What_cannot_be_read_without_marking_it_read_stays()
+    {
+        _domino.ReadingMarksRead = true;
+        await _sync.SyncOnceAsync(Ct);
+        Sort("F1", false, new Rule(RuleField.Text, true, ["nowhere in it"]));
+        Arrive(500);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_domino.Projects);
+        Assert.True(_domino.Inbox.Single(m => m.Unid == 500.ToString("X32")).Unread);
+    }
+
+    [Fact]
+    public async Task The_first_folder_that_matches_gets_the_mail()
+    {
+        _domino.NewFolders.Add("Printers");
+        await _sync.SyncOnceAsync(Ct);
+        Sort("N0", false, Says("message"));
+        Sort("F1", false, Says("message"));
+        var unid = Arrive(500);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(["F1"], _store.FoldersOf(unid));
+    }
+
+    [Fact]
+    public async Task Rules_know_a_sender_by_name_only_when_nobody_shares_it()
+    {
+        await _sync.SyncOnceAsync(Ct);
+        // The oldest message, which has not been downloaded, so all that is known is "Dana Ruiz".
+        string? Known() => _store.ForRules([1.ToString("X32")]).Single().Address;
+        _domino.RefusesDirectory = true;
+        _store.StartOver();
+        _store.Add(Folder.Inbox, [new(1.ToString("X32"), "Plan", "Pat Moss", DateTimeOffset.UtcNow, "", false)]);
+        Assert.Equal("pmoss@sisterco.example", Known());
+        _store.SaveDirectory(new([new("Pat Moss", "pat@company.example")], []));
+        Assert.Null(Known());
+    }
+
+    [Fact]
+    public async Task Unread_mail_in_folders_is_counted_and_kept_current()
+    {
+        for (var n = 500; n < 504; n++) _domino.Projects.Add(new(n) { Unread = n < 503 });
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(3, _store.UnreadIn()["F1"]);
+        await _sync.FetchListAsync(Projects, 0, 50, Ct);
+        var (read, unread) = (503.ToString("X32"), 500.ToString("X32"));
+        await _sync.SetUnreadAsync([unread, read], true, Ct);
+        Assert.Equal(4, _store.UnreadIn()["F1"]);
+        await _sync.SetUnreadAsync([unread], false, Ct);
+        await _sync.MoveAsync([read], Projects, Folder.Inbox, Ct);
+        Assert.Equal(2, _store.UnreadIn()["F1"]);
+        await _sync.MoveAsync([120.ToString("X32"), unread], Folder.Inbox, Projects, Ct);
+        Assert.Equal(3, _store.UnreadIn()["F1"]);
+        Assert.Equal(_domino.Projects.Count(m => m.Unread), _store.UnreadIn()["F1"]);
+    }
 }

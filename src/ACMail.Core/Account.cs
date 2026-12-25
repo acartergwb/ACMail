@@ -45,6 +45,17 @@ public sealed class DataFolder
 
     public void SavePreferences(Preferences preferences) => File.WriteAllText(PreferencesFile, preferences.ToJson());
 
+    private string RulesFile => Path.Combine(_path, "rules.json");
+
+    /// <summary>What puts mail in folders, by the id of the folder. It stays after signing out, like the signature.</summary>
+    public IReadOnlyDictionary<string, FolderRules> LoadRules()
+    {
+        try { return FolderRules.Parse(File.ReadAllText(RulesFile)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new Dictionary<string, FolderRules>(); }
+    }
+
+    public void SaveRules(IReadOnlyDictionary<string, FolderRules> rules) => File.WriteAllText(RulesFile, FolderRules.Write(rules));
+
     private string SignatureFile => Path.Combine(_path, "signature.txt");
     public string MailFile => Path.Combine(_path, "mail.db");
 

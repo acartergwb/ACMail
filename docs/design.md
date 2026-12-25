@@ -216,6 +216,12 @@ To try an install or update without touching the real app, build with another `A
   else is only downloaded. Before opening, the start of the file must match its name, and the copy
   is marked as from the internet and read-only. Copies are removed when ACMail starts, quits or
   signs out, and after a day.
+- Rules run here, since Domino's API can't make mail rules. They work while ACMail runs, also in
+  the tray, and mail that came in while it was closed is sorted at the next start.
+- A rule gives each message that is new to the inbox one look. Mail that was there before, or that
+  someone puts back, is left alone, and so is a message when it can't be told whether it matches.
+- When several folders match, the first in the list gets the message.
+- Unread counts for folders come from Domino every 10 minutes, and are kept current in between.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the
   list until the message itself is downloaded.

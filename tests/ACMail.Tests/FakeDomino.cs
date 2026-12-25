@@ -105,7 +105,7 @@ internal sealed class FakeDomino : HttpMessageHandler
         lock (Inbox)
         {
             if (path.EndsWith("/drafts")) return RefusesDrafts ? new(HttpStatusCode.InternalServerError) : Json(new JsonArray(Drafts.Select(d => (JsonNode)new JsonObject { ["@unid"] = d.Key, ["$62"] = "", ["$55"] = "2030-01-01T00:00:00Z", ["$60"] = (string?)d.Value.People["subject"], ["$66"] = "CN=Lee Park/O=Company" }).ToArray()));
-            if (path.EndsWith("/labels")) return Json(new JsonArray([Label("IN", "($Inbox)", true), .. ProjectsName is { } name ? [Label("F1", name, true)] : Array.Empty<JsonNode>(), Label("V1", "By size", false), .. NewFolders.Select((n, i) => Label("N" + i, n, true))]));
+            if (path.EndsWith("/labels")) return Json(new JsonArray([Label("IN", "($Inbox)", true), .. ProjectsName is { } name ? [new JsonObject { ["FolderId"] = "F1", ["View"] = name, ["DisplayName"] = name, ["isFolder"] = true, ["UnreadCount"] = Projects.Count(m => m.Unread) }] : Array.Empty<JsonNode>(), Label("V1", "By size", false), .. NewFolders.Select((n, i) => Label("N" + i, n, true))]));
             if (path.EndsWith("/inbox")) { Lists++; list = List(Inbox, request, true); }
             if (list == null)
             {

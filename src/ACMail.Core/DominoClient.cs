@@ -103,14 +103,15 @@ public sealed class DominoClient : IDisposable
             r["$97"] is { } picture ? Text(picture) == ClipPicture : null)).ToList();
     }
 
-    /// <summary>The person's own folders, and the id to use for moving mail to the inbox. This is a slow call for Domino, so ask rarely.</summary>
-    public async Task<(string InboxId, IReadOnlyList<Folder> Own)> FoldersAsync(CancellationToken ct = default)
+    /// <summary>The person's own folders with how much in each is unread, and the id to use for moving mail to the inbox. This is a slow call for Domino, so ask rarely.</summary>
+    public async Task<(string InboxId, IReadOnlyList<Folder> Own, IReadOnlyDictionary<string, int> Unread)> FoldersAsync(CancellationToken ct = default)
     {
-        var folders = (await JsonAsync($"{Pim}labels", ct) as JsonArray ?? []).OfType<JsonObject>()
+        var folders = (await JsonAsync($"{Pim}labels?includeUnreadCount=true", ct) as JsonArray ?? []).OfType<JsonObject>()
             .Where(l => Text(l["isFolder"]) == "true" && Text(l["FolderId"]) != "" && Text(l["View"]) != "").ToList();
         return (Text(folders.FirstOrDefault(l => Text(l["View"]).Contains("($Inbox)"))?["FolderId"]),
             // Names in parentheses are Domino's own views.
-            folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList());
+            folders.Where(l => Text(l["View"])[0] != '(').Select(l => new Folder(Text(l["FolderId"]), Text(l["DisplayName"]) is { Length: > 0 } name ? name : Text(l["View"]))).ToList(),
+            folders.Where(l => int.TryParse(Text(l["UnreadCount"]), out _)).DistinctBy(l => Text(l["FolderId"])).ToDictionary(l => Text(l["FolderId"]), l => int.Parse(Text(l["UnreadCount"]))));
     }
 
     /// <summary>

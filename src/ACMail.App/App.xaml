@@ -23,6 +23,19 @@
     <Geometry x:Key="IconUnread">M13 5.5H5A1.5 1.5 0 0 0 3.5 7v10.5A1.5 1.5 0 0 0 5 19h14a1.5 1.5 0 0 0 1.5-1.5V11.5M4 7l8 6.5l3.2-2.6M19 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5</Geometry>
     <Geometry x:Key="IconRead">M3.5 10L12 4.2L20.5 10V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18zM3.8 10.3L12 15.8L20.2 10.3</Geometry>
     <Geometry x:Key="IconClip">M19.5 11.5l-7.7 7.7a4.6 4.6 0 0 1-6.5-6.5l8-8a3.1 3.1 0 0 1 4.4 4.4l-7.9 7.9a1.55 1.55 0 0 1-2.2-2.2l7.2-7.2</Geometry>
+    <!-- One for each kind of file, named after FileKind. -->
+    <Geometry x:Key="FileOther">M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5</Geometry>
+    <Geometry x:Key="FilePdf">M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M8.8 17.5c2.2-1.2 3.8-4 3.6-6.2c-.1-1-1.4-.9-1.3.2c.2 2.2 2.2 4 4.6 4.2c1 .1 1-1.1 0-1.1c-2.4 0-5 .8-6.9 2.9</Geometry>
+    <Geometry x:Key="FileSheet">M4 5h16v14H4zM4 9.7h16M4 14.4h16M9.3 5v14M14.7 5v14</Geometry>
+    <Geometry x:Key="FilePicture">M4 5h16v14H4zM4 16l4.5-4.5l4 4l2.5-2.5l5 4.5M14.8 8.7a1 1 0 1 0 0 .1</Geometry>
+    <Geometry x:Key="FileDocument">M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M9 11.5h6.5M9 14.3h6.5M9 17.1h4</Geometry>
+    <Geometry x:Key="FileSlides">M4 5h16v11H4zM12 16v4M8.5 20h7M8.5 12.5v-2M12 12.5V8.5M15.5 12.5v-3</Geometry>
+    <Geometry x:Key="FileText">M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M9 11.5h6.5M9 14.3h6.5M9 17.1h4</Geometry>
+    <Geometry x:Key="FileArchive">M4 5h16v4H4zM5.5 9v10.5h13V9M10 12.5h4</Geometry>
+    <Geometry x:Key="FileSound">M9 17.5V6l10-2v11.5M9 17.5a2.5 2.2 0 1 1-.01-.1M19 15.5a2.5 2.2 0 1 1-.01-.1</Geometry>
+    <Geometry x:Key="FileVideo">M4 5.5h16v13H4zM10.2 9v6l5-3z</Geometry>
+    <Geometry x:Key="FileMail">M4 6h16v12.5H4zM4.3 6.5L12 13l7.700-6.500</Geometry>
+    <Geometry x:Key="FileCalendar">M4.500 6h15v13.500h-15zM4.500 10h15M8.500 3.800V7.500M15.500 3.800V7.500</Geometry>
     <Geometry x:Key="IconRefresh">M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15</Geometry>
     <Geometry x:Key="IconWorking">M12 4.5a7.5 7.5 0 1 0 7.5 7.5</Geometry>
     <Geometry x:Key="IconReading">M3.5 10L12 4.2L20.5 10V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18zM3.8 10.3L12 15.8L20.2 10.3</Geometry>

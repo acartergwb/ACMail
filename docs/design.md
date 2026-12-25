@@ -212,6 +212,10 @@ To try an install or update without touching the real app, build with another `A
 - Deleting a folder first moves all of its mail, by Domino's list, to the inbox. Domino would
   leave it in no folder, where ACMail never shows it. If any of it can't be moved, or the folder
   has folders inside it, the folder stays.
+- PDFs, workbooks without macros, CSVs and common pictures can be opened from a message. Everything
+  else is only downloaded. Before opening, the start of the file must match its name, and the copy
+  is marked as from the internet and read-only. Copies are removed when ACMail starts, quits or
+  signs out, and after a day.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the
   list until the message itself is downloaded.

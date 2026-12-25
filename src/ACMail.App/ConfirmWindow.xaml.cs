@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace ACMail.App;
 
-/// <summary>Asks before something that covers many messages.</summary>
+/// <summary>Asks before anything is deleted.</summary>
 public partial class ConfirmWindow : Window
 {
     private ConfirmWindow(Window owner, string question, string details, string confirm)

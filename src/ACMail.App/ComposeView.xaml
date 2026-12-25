@@ -1,10 +1,12 @@
 <UserControl x:Class="ACMail.App.ComposeView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:ACMail.App" AllowDrop="True" Drop="OnDrop" PreviewKeyDown="OnKey">
+             xmlns:local="clr-namespace:ACMail.App" AllowDrop="True" PreviewDragEnter="OnDragOver" PreviewDragOver="OnDragOver" PreviewDragLeave="OnDragLeave" PreviewDrop="OnDrop" PreviewKeyDown="OnKey">
+  <Grid>
   <Border x:Name="Frame">
-    <DockPanel>
-      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadPeople}">
+    <!-- The body fills what is left, so it comes last here. The numbers put Tab in reading order. -->
+    <DockPanel KeyboardNavigation.TabNavigation="Local">
+      <Border KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadPeople}">
         <StackPanel>
           <DockPanel x:Name="ToLine" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="OnLine">
             <TextBlock Text="To:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,8,8,0"/>
@@ -21,33 +23,44 @@
           </DockPanel>
         </StackPanel>
       </Border>
-      <Border x:Name="SubjectLine" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadSubject}">
+      <Border x:Name="SubjectLine" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource PadSubject}">
         <DockPanel>
           <TextBlock Text="Subject:" Style="{StaticResource Quiet}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
           <TextBox x:Name="SubjectBox" Style="{StaticResource Bare}" Height="38" FontSize="16" FontWeight="SemiBold" VerticalContentAlignment="Center" MaxLength="900" TextChanged="OnText" AutomationProperties.Name="Subject"/>
         </DockPanel>
       </Border>
-      <DockPanel DockPanel.Dock="Bottom" Margin="{DynamicResource PadSend}">
+      <DockPanel KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="5" DockPanel.Dock="Bottom" Margin="{DynamicResource PadSend}">
         <Button x:Name="SendButton" Click="OnSend" Style="{StaticResource Primary}" Height="38" Width="92" ToolTip="Ctrl+Enter" AutomationProperties.Name="Send">
           <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconSent}" Width="16" Height="16" Margin="0,0,8,0"/><TextBlock Text="Send"/></StackPanel>
         </Button>
         <Button Click="OnAttach" Style="{StaticResource Flat}" Height="38" Margin="8,0,0,0" AutomationProperties.Name="Attach">
           <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconClip}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="Attach"/></StackPanel>
         </Button>
-        <Button x:Name="DiscardButton" DockPanel.Dock="Right" Click="OnDiscard" Style="{StaticResource IconOnly}" Width="38" Height="38" Foreground="{DynamicResource Second}" ToolTip="Discard" AutomationProperties.Name="Discard"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+        <Button x:Name="DiscardButton" DockPanel.Dock="Right" Click="OnDiscard" Style="{StaticResource IconOnly}" Width="38" Height="38" Foreground="{DynamicResource Bad}" ToolTip="Discard" AutomationProperties.Name="Discard"><local:Icon Data="{StaticResource IconTrash}"/></Button>
         <TextBlock x:Name="Note" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
-      <ItemsControl x:Name="FileList" DockPanel.Dock="Bottom" Margin="{DynamicResource PadFiles}">
+      <ItemsControl x:Name="FileList" Focusable="False" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="4" DockPanel.Dock="Bottom" Margin="{DynamicResource PadFiles}">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button Click="OnRemoveFile" Style="{StaticResource Outlined}" Margin="0,6,8,0" MaxWidth="320" ToolTip="Remove this file" AutomationProperties.Name="{Binding Name}">
-              <DockPanel><local:Icon DockPanel.Dock="Right" Data="{StaticResource IconClose}" Width="12" Height="12" Foreground="{DynamicResource Second}" Margin="9,0,0,0"/><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/></DockPanel>
-            </Button>
+            <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Height="38" Margin="0,6,8,0" MaxWidth="320">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Click="OnRemoveFile" Style="{StaticResource IconOnly}" Width="28" Height="28" Margin="2,0,4,0" ToolTip="Remove this file" AutomationProperties.Name="{Binding Name, StringFormat=Remove {0}}"><local:Icon Data="{StaticResource IconClose}" Width="12" Height="12" Foreground="{DynamicResource Second}"/></Button>
+                <local:FileIcon File="{Binding Name}" Margin="11,0,9,0"/>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBox x:Name="Body" Style="{StaticResource Bare}" Padding="{DynamicResource PadBody}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="{DynamicResource MessageSize}" TextChanged="OnText" AutomationProperties.Name="Message text"/>
+      <TextBox x:Name="Body" TabIndex="3" Style="{StaticResource Bare}" Padding="{DynamicResource PadBody}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Stretch" FontSize="{DynamicResource MessageSize}" TextChanged="OnText" AutomationProperties.Name="Message text"/>
     </DockPanel>
   </Border>
+  <Border x:Name="DropHint" Visibility="Collapsed" IsHitTestVisible="False" Background="{DynamicResource AccentBack}" BorderBrush="{DynamicResource Accent}" BorderThickness="2" CornerRadius="10" Margin="6" Opacity=".96">
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+      <local:Icon Data="{StaticResource IconClip}" Width="30" Height="30" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
+      <TextBlock Text="Drop to attach" FontSize="17" FontWeight="SemiBold" Margin="0,8,0,0"/>
+    </StackPanel>
+  </Border>
+  </Grid>
 </UserControl>

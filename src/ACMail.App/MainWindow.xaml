@@ -18,6 +18,7 @@
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
               <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+              <Trigger Property="Tag" Value="menu"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -88,7 +89,7 @@
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <Grid>
-        <ListBox x:Name="OwnFolders" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" AutomationProperties.Name="Your folders"
+        <ListBox x:Name="OwnFolders" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnFolderMenu" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
       </Grid>
@@ -107,7 +108,7 @@
       <!-- In place of the search box while several messages are picked. The focus stays in the list, where each button has a key. -->
       <DockPanel x:Name="PickBar" Margin="9,0,10,0" VerticalAlignment="Center" Visibility="Collapsed">
         <Button x:Name="ClearPicked" Focusable="False" Click="OnClearPicked" ToolTip="Clear selection (Esc)" AutomationProperties.Name="Clear selection" Style="{StaticResource IconOnly}" Width="34" Height="34"><local:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/></Button>
-        <Button x:Name="PickDelete" Focusable="False" Click="OnPickDelete" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0" ToolTip="Delete (Del)" AutomationProperties.Name="Delete"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+        <Button x:Name="PickDelete" Foreground="{DynamicResource Bad}" Focusable="False" Click="OnPickDelete" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0" ToolTip="Delete (Del)" AutomationProperties.Name="Delete"><local:Icon Data="{StaticResource IconTrash}"/></Button>
         <Button x:Name="PickMove" Focusable="False" Click="OnPickMove" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0" ToolTip="Move (M)" AutomationProperties.Name="Move"><local:Icon Data="{StaticResource IconMove}"/></Button>
         <Button x:Name="PickFlag" Focusable="False" Click="OnPickFlag" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0"><local:Icon x:Name="PickFlagIcon" Data="{StaticResource IconFlagged}"/></Button>
         <Button x:Name="PickUnread" Focusable="False" Click="OnPickUnread" DockPanel.Dock="Right" Style="{StaticResource IconOnly}" Width="34" Height="34" Margin="2,0,0,0"><local:Icon x:Name="PickUnreadIcon" Data="{StaticResource IconRead}"/></Button>
@@ -224,7 +225,7 @@
             <Button x:Name="ReplyAllButton" Click="OnReplyAll" ToolTip="A" AutomationProperties.Name="Reply all" Style="{StaticResource Flat}" Margin="0,0,4,0"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconReplyAll}" Width="17" Height="17"/><TextBlock x:Name="ReplyAllLabel" Text="Reply all" Margin="8,0,0,0"/></StackPanel></Button>
             <Button x:Name="ForwardButton" Click="OnForward" ToolTip="F" AutomationProperties.Name="Forward" Style="{StaticResource Flat}"><StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconForward}" Width="17" Height="17"/><TextBlock x:Name="ForwardLabel" Text="Forward" Margin="8,0,0,0"/></StackPanel></Button>
             <Button x:Name="PutBackButton" Content="Put back" Click="OnPutBack" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Padding="14,0"/>
-            <Button x:Name="DeleteButton" Click="OnDelete" ToolTip="Delete (Del)" AutomationProperties.Name="Delete" Style="{StaticResource IconOnly}" DockPanel.Dock="Right"><local:Icon Data="{StaticResource IconTrash}"/></Button>
+            <Button x:Name="DeleteButton" Foreground="{DynamicResource Bad}" Click="OnDelete" ToolTip="Delete (Del)" AutomationProperties.Name="Delete" Style="{StaticResource IconOnly}" DockPanel.Dock="Right"><local:Icon Data="{StaticResource IconTrash}"/></Button>
             <Button x:Name="UnreadButton" Click="OnToggleUnread" ToolTip="Mark unread (U)" AutomationProperties.Name="Mark unread" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="UnreadIcon" Data="{StaticResource IconUnread}"/></Button>
             <Button x:Name="MoveButton" Click="OnMove" ToolTip="Move (M)" AutomationProperties.Name="Move" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon Data="{StaticResource IconMove}"/></Button>
             <Button x:Name="FlagButton" Click="OnToggleFlag" ToolTip="Flag (S)" AutomationProperties.Name="Flag" Style="{StaticResource IconOnly}" DockPanel.Dock="Right" Margin="0,0,4,0"><local:Icon x:Name="FlagIcon" Data="{StaticResource IconFlagged}"/></Button>
@@ -244,12 +245,12 @@
                 <TextBlock x:Name="ReadTo" Style="{StaticResource Quiet}" TextWrapping="Wrap" Margin="0,2,0,0"/>
               </StackPanel>
             </DockPanel>
-            <ItemsControl x:Name="Files" Margin="0,8,0,0">
+            <ItemsControl x:Name="Files" Focusable="False" Margin="0,8,0,0">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Button Click="OnSaveFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" ToolTip="Save this file" AutomationProperties.Name="{Binding}">
-                    <DockPanel><local:Icon Data="{StaticResource IconClip}" Width="16" Height="16" Foreground="{DynamicResource Second}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
+                  <Button Click="OnFile" Style="{StaticResource Outlined}" Height="38" Padding="11,0,14,0" Margin="0,8,8,0" MaxWidth="320" AutomationProperties.Name="{Binding}">
+                    <DockPanel><local:FileIcon File="{Binding}" Margin="0,0,9,0"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></DockPanel>
                   </Button>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

@@ -14,7 +14,7 @@ The first version is mail only. No calendar.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
 - Search is one box. It answers from the local copy.
-- Addresses outside your own mail domain are marked while writing.
+- Addresses outside the company and its related companies are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
 
@@ -29,8 +29,8 @@ ACMail ships with no server in it. The first screen asks for:
 
 It signs in once to prove they work before saving anything. The address and user name go in
 `%LocalAppData%\ACMail.Data\settings.json`, and the password goes in Windows Credential Manager.
-The mail domain used to mark outside addresses is read from the signed-in account, not
-typed in or built in.
+The mail domain used to mark outside addresses is read from the signed-in account, and those
+of related companies from the directory. They are not typed in or built in.
 
 Signing out removes the password, the user name and the local mail, but keeps the server
 address, so it is entered once per computer. "Change server" on the sign-in screen replaces it.
@@ -208,7 +208,14 @@ To try an install or update without touching the real app, build with another `A
   organization that has members too.
 - Ctrl, Shift and Ctrl+A pick several messages, and a bar over the list acts on all of them.
   Domino is sent up to 100 at a time. If one part fails, only the messages Domino hasn't
-  changed are put back. Undo touches only what changed. Deleting several asks first.
+  changed are put back. Undo touches only what changed. Every delete asks first.
+- Deleting a folder first moves all of its mail, by Domino's list, to the inbox. Domino would
+  leave it in no folder, where ACMail never shows it. If any of it can't be moved, or the folder
+  has folders inside it, the folder stays.
+- PDFs, workbooks without macros, CSVs and common pictures can be opened from a message. Everything
+  else is only downloaded. Before opening, the start of the file must match its name, and the copy
+  is marked as from the internet and read-only. Copies are removed when ACMail starts, quits or
+  signs out, and after a day.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the
   list until the message itself is downloaded.

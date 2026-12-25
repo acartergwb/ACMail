@@ -20,7 +20,7 @@ public partial class ComposeView : UserControl
     /// <summary>Raised a moment after typing stops.</summary>
     public event Action? Paused;
 
-    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, string myDomain)
+    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, IReadOnlyList<string> ourDomains)
     {
         InitializeComponent();
         _start = start;
@@ -29,7 +29,7 @@ public partial class ComposeView : UserControl
         {
             box.Suggest = suggest;
             box.Named = named;
-            box.MyDomain = myDomain;
+            box.OurDomains = ourDomains;
             box.SetName(name);
             box.Set(people);
             box.Changed += OnChanged;
@@ -135,9 +135,26 @@ public partial class ComposeView : UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) AddFiles(dialog.FileNames);
     }
 
+    /// <summary>Asked before the text boxes are, since they turn files away. Dragged text is still theirs.</summary>
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        (e.Effects, e.Handled, DropHint.Visibility) = (DragDropEffects.Copy, true, Visibility.Visible);
+    }
+
+    /// <summary>Also raised on the way from one part of this to another.</summary>
+    private void OnDragLeave(object sender, DragEventArgs e)
+    {
+        if (!new Rect(RenderSize).Contains(e.GetPosition(this))) DropHint.Visibility = Visibility.Collapsed;
+    }
+
     private void OnDrop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) { e.Handled = true; AddFiles(paths.Where(File.Exists)); }
+        DropHint.Visibility = Visibility.Collapsed;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        e.Handled = true;
+        AddFiles(paths.Where(File.Exists));
+        if (paths.Any(Directory.Exists)) Say("A folder can't be attached. Zip it first, or drop the files in it.", "Warn");
     }
 
     private void AddFiles(IEnumerable<string> paths)

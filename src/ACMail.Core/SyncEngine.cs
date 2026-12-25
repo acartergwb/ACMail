@@ -17,7 +17,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
     private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
-    internal const string DirectoryAsked = "directory asked";
+    internal const string DirectoryAsked = "directory asked", RelatedDomains = "related domains";
     private static readonly TimeSpan CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
 
     private readonly SemaphoreSlim _askedFor = new(0);
@@ -118,24 +118,31 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// <summary>The person's own folders, as of the last full check.</summary>
     public static IReadOnlyList<Folder> Folders(MailStore store) => store.Fact(FolderList) is { } saved ? JsonSerializer.Deserialize<List<Folder>>(saved)! : [];
 
+    /// <summary>The mail domains of the company and related ones, as of the last look at the directory.</summary>
+    public static IReadOnlyList<string> Related(MailStore store) => store.Fact(RelatedDomains)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
     /// <summary>Once a day. When it is refused, the people from mail on this computer are suggested instead.</summary>
     private async Task FetchDirectoryAsync(CancellationToken ct)
     {
-        if (long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
+        if (store.Fact(RelatedDomains) != null && long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
         AddressBook? book;
         // Mail matters more. This is tried again at the next full check.
         try { book = await domino.PeopleAsync(ct); }
         catch (DominoException e) { log($"directory: {e.Problem}"); return; }
         if (book is { Listed.Count: > 0 }) store.SaveDirectory(book);
+        if (book != null || store.Fact(RelatedDomains) == null) store.SetFact(RelatedDomains, string.Join(' ', book?.Related ?? []));
         store.SetFact(DirectoryAsked, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
-        log(book == null ? "directory: not available" : $"directory: {book.Listed.Count} people and groups, {book.FromGroups.Count} more from groups, {book.FromGroups.Count(p => !p.Name.Contains('@'))} of them with a name");
+        log(book == null ? "directory: not available" : $"directory: {book.Listed.Count} people and groups, {book.FromGroups.Count} more from groups, {book.FromGroups.Count(p => !p.Name.Contains('@'))} of them with a name, {book.Related.Count} domains");
     }
 
     private async Task FetchFoldersAsync(CancellationToken ct)
     {
+        var before = Volatile.Read(ref _changes);
         var (inboxId, own) = await domino.FoldersAsync(ct);
+        // Asked again at the next check, since this list may be from before a folder was renamed or deleted.
+        if (!IsCurrent(before)) { _lastCompare = DateTime.MinValue; return; }
         store.SetFact(InboxId, inboxId);
-        store.SetFact(FolderList, JsonSerializer.Serialize(own));
+        SaveFolders(own);
     }
 
     /// <summary>Why a folder can't have this name, or null when it can.</summary>
@@ -150,11 +157,66 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public async Task<Folder?> CreateFolderAsync(string name, CancellationToken ct)
     {
         await domino.CreateFolderAsync(name, ct);
+        return await ListedAsync(name, ct);
+    }
+
+    /// <summary>Renames a folder on Domino, and returns it as Domino now lists it.</summary>
+    public async Task<Folder> RenameFolderAsync(Folder folder, string name, CancellationToken ct)
+    {
+        var renamed = folder with { Name = name };
+        await WhileChangingAsync(async () =>
+        {
+            await domino.RenameFolderAsync(folder, name, ct);
+            SaveFolders(Folders(store).Select(f => f.Id == folder.Id ? renamed : f));
+        });
+        return await ListedAsync(name, ct) ?? renamed;
+    }
+
+    /// <summary>
+    /// Moves everything in a folder to the inbox, and then deletes the folder. Domino's list is what counts,
+    /// since this computer may hold only part of it. The folder stays if any of its mail can't be moved.
+    /// </summary>
+    public async Task DeleteFolderAsync(Folder folder, CancellationToken ct)
+    {
+        var inbox = store.Fact(InboxId);
+        if (string.IsNullOrEmpty(inbox)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
+        if (await domino.HasFoldersInsideAsync(folder, ct)) throw new DominoException(DominoProblem.Refused, "It has other folders inside it. Delete those first.");
+        try
+        {
+            await WhileChangingAsync(async () =>
+            {
+                HashSet<string> moved = [];
+                while (await domino.ListAsync(folder, 0, WholeInboxCount, ct) is { Count: > 0 } mail)
+                {
+                    if (mail.Any(m => moved.Contains(m.Unid))) throw new DominoException(DominoProblem.Refused, "Some of its mail could not be moved to your inbox.");
+                    foreach (var part in mail.Chunk(DominoClient.MostAtOnce))
+                    {
+                        var unids = part.Select(m => m.Unid).ToList();
+                        await domino.MoveAsync(unids, inbox, ct);
+                        store.Add(Folder.Inbox, part);
+                        store.Move(unids, folder, Folder.Inbox);
+                        moved.UnionWith(unids);
+                    }
+                }
+                await domino.DeleteFolderAsync(folder, ct);
+                store.Replace(folder, []);
+                SaveFolders(Folders(store).Where(f => f.Id != folder.Id));
+                log($"folder deleted, {moved.Count} messages moved to the inbox");
+            });
+        }
+        finally { MailChanged?.Invoke(); }
+    }
+
+    private void SaveFolders(IEnumerable<Folder> own) => store.SetFact(FolderList, JsonSerializer.Serialize(own));
+
+    /// <summary>The folder with this name, from a new list. Null when Domino hasn't listed it yet.</summary>
+    private async Task<Folder?> ListedAsync(string name, CancellationToken ct)
+    {
         try { await FetchFoldersAsync(ct); }
         catch (DominoException e)
         {
-            // It exists, so this must not look like a failure and be tried again. The next check lists it.
-            log($"folders after making one: {e.Problem}");
+            // The change was made, so this must not look like a failure and be tried again. The next check lists it.
+            log($"folders after a change: {e.Problem}");
             _lastCompare = DateTime.MinValue;
         }
         MailChanged?.Invoke();
@@ -262,10 +324,8 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// Changes the local copy at once, then Domino, a part at a time. If Domino can't do it, the local
     /// copy is put back for the messages that Domino hasn't changed.
     /// </summary>
-    private async Task ChangeAsync(IReadOnlyList<string> unids, Action<IReadOnlyList<string>> here, Func<IReadOnlyList<string>, Task> there, Action<IReadOnlyList<string>> back)
+    private Task ChangeAsync(IReadOnlyList<string> unids, Action<IReadOnlyList<string>> here, Func<IReadOnlyList<string>, Task> there, Action<IReadOnlyList<string>> back) => WhileChangingAsync(async () =>
     {
-        Interlocked.Increment(ref _changing);
-        Interlocked.Increment(ref _changes);
         var done = 0;
         try
         {
@@ -283,6 +343,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             MailChanged?.Invoke();
             throw;
         }
+    });
+
+    /// <summary>Lists that Domino sent from before or during a change are out of date, and are not kept.</summary>
+    private async Task WhileChangingAsync(Func<Task> change)
+    {
+        Interlocked.Increment(ref _changing);
+        Interlocked.Increment(ref _changes);
+        try { await change(); }
         finally
         {
             Interlocked.Increment(ref _changes);

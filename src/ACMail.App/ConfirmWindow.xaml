@@ -9,7 +9,7 @@
       <TextBlock x:Name="Details" Foreground="{DynamicResource Second}" TextWrapping="Wrap" Margin="0,0,0,24"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Style="{StaticResource Flat}" Background="{DynamicResource Raised}" Height="38" Padding="16,0" Margin="0,0,8,0"/>
-        <Button x:Name="ConfirmButton" IsDefault="True" Click="OnConfirm" Style="{StaticResource Outlined}" Foreground="{DynamicResource Bad}" BorderBrush="{DynamicResource Bad}" Height="38" Padding="16,0"/>
+        <Button x:Name="ConfirmButton" IsDefault="True" Click="OnConfirm" Style="{StaticResource Primary}" Background="{DynamicResource Danger}" Foreground="{DynamicResource OnDanger}" Height="38" Width="100"/>
       </StackPanel>
     </StackPanel>
   </Border>

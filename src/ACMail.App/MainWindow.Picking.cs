@@ -167,13 +167,15 @@ public partial class MainWindow
             $"{Count(homes.Sum(h => h.Unids.Count))} moved to {to.Name}", () => EachAsync(homes, h => _sync.MoveAsync(h.Unids, to, h.Home, _closing.Token)));
     }
 
+    private bool AskToDelete(int count) => count == 1
+        ? ConfirmWindow.Ask(this, "Delete this message?", "It goes to Trash, where you can put it back.", "Delete")
+        : ConfirmWindow.Ask(this, $"Delete {Count(count)}?", "They go to Trash, where you can put them back.", "Delete");
+
     private async Task DeleteAsync(IReadOnlyList<StoredMessage> messages)
     {
         var homes = await HomesAsync(messages);
         var count = homes.Sum(h => h.Unids.Count);
-        // One is quick to undo. Many are asked about first.
-        if (count == 0) return;
-        if (count > 1 && !ConfirmWindow.Ask(this, $"Delete {Count(count)}?", "They go to Trash, where you can put them back.", "Delete")) return;
+        if (count == 0 || !AskToDelete(count)) return;
         await ChangePickedAsync(homes.SelectMany(h => h.Unids).ToList(), () => EachAsync(homes, h => _sync.DeleteAsync(h.Unids, h.Home, _closing.Token)),
             $"{Count(count)} moved to Trash", () => EachAsync(homes, h => _sync.RestoreAsync(h.Unids, h.Home, _closing.Token)));
     }

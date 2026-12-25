@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -665,7 +666,7 @@ public partial class MainWindow : Window
     {
         CloseMenu();
         Folder? made = null;
-        new NewFolderWindow(this, async name =>
+        new FolderNameWindow(this, "New folder", "Create folder", "", async name =>
         {
             if (SyncEngine.FolderNameProblem(name, SyncEngine.Folders(_store)) is { } problem) return problem;
             try { made = await Task.Run(() => _sync.CreateFolderAsync(name, _closing.Token)); return null; }
@@ -719,7 +720,7 @@ public partial class MainWindow : Window
 
     private async Task DeleteAsync()
     {
-        if (_open is not { } message || Home is not { } home) return;
+        if (_open is not { } message || Home is not { } home || !AskToDelete(1)) return;
         await LeaveListAsync(message, () => _sync.DeleteAsync([message.Unid], home, _closing.Token), "Moved to Trash", () => _sync.RestoreAsync([message.Unid], home, _closing.Token));
     }
 
@@ -792,10 +793,36 @@ public partial class MainWindow : Window
         await TryAsync(undo);
     }
 
-    private async void OnSaveFile(object sender, RoutedEventArgs e)
+    private async void OnFile(object sender, RoutedEventArgs e)
     {
         if (_open == null || sender is not Button { DataContext: string name } button) return;
         var unid = _open.Unid;
+        var choice = Attachment.CanOpen(name) ? FileWindow.Ask(this, name) : FileChoice.Download;
+        if (choice == FileChoice.Open) await OpenFileAsync(unid, name, button);
+        if (choice == FileChoice.Download) await SaveFileAsync(unid, name, button);
+    }
+
+    /// <summary>Opens a copy in the app Windows has for it. Only for the kinds of file that Attachment allows.</summary>
+    private async Task OpenFileAsync(string unid, string name, Button button)
+    {
+        button.IsEnabled = false;
+        Status.Text = "Opening " + name;
+        try
+        {
+            var file = await Task.Run(() => _domino.AttachmentAsync(unid, name, _closing.Token));
+            if (!Attachment.IsWhatItSays(name, file)) { Show(new SyncStatus(SyncState.Offline, $"{name} was not opened, because it isn't the kind of file its name says. Be careful with it.")); return; }
+            var path = await Task.Run(() => _data.SaveToOpen(name, file));
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+            Status.Text = "";
+        }
+        catch (OperationCanceledException) { }
+        catch (Win32Exception) { Show(new SyncStatus(SyncState.Offline, $"Windows has no app that opens {name}. You can download it instead.")); }
+        catch (Exception problem) when (problem is DominoException or IOException or UnauthorizedAccessException) { Show(new SyncStatus(SyncState.Offline, "The file was not opened. " + problem.Message)); }
+        finally { button.IsEnabled = true; }
+    }
+
+    private async Task SaveFileAsync(string unid, string name, Button button)
+    {
         var dialog = new SaveFileDialog { FileName = SafeFile.Name(name), Title = "Save file", Filter = "All files|*.*" };
         if (dialog.ShowDialog(this) != true) return;
         button.IsEnabled = false;

@@ -7,6 +7,9 @@ namespace ACMail.Core;
 /// <param name="FromGroups">People at related companies. They have no record here, but are members of groups.</param>
 public sealed record AddressBook(IReadOnlyList<Person> Listed, IReadOnlyList<Person> FromGroups)
 {
+    /// <summary>The mail domains of the companies that groups have members at, which may include this one.</summary>
+    public IReadOnlyList<string> Related { get; init; } = [];
+
     public static AddressBook From(IEnumerable<JsonObject> people, IReadOnlyCollection<JsonObject> groups)
     {
         var listed = people.Select(r =>
@@ -17,7 +20,8 @@ public sealed record AddressBook(IReadOnlyList<Person> Listed, IReadOnlyList<Per
         }).Concat(groups.Select(g => new Person(DominoClient.Text(g["ListName"]).Trim(), OutgoingMail.BareAddress(DominoClient.Text(g["InternetAddress"])))))
             .Where(p => p.Name != "" && OutgoingMail.Address(p.Address) != null).ToList();
         var known = listed.Select(p => p.Address).ToHashSet();
-        return new(listed, Members(groups).Where(p => !known.Contains(p.Address)).ToList());
+        var members = Members(groups).ToList();
+        return new(listed, members.Where(p => !known.Contains(p.Address)).ToList()) { Related = members.Select(p => p.Address.Split('@')[1]).Distinct().Order().ToList() };
     }
 
     /// <summary>

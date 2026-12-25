@@ -28,7 +28,7 @@ public partial class MainWindow
     public bool IsBusy => _compose != null || _toSend != null || !_writing.IsCompleted;
 
     private string ReplySignature => Chosen.SignReplies ? _data.Signature : "";
-    private string MyDomain => _account.Email.Split('@')[^1];
+    private IReadOnlyList<string> OurDomains => [_account.Email.Split('@')[^1], .. SyncEngine.Related(_store)];
 
     private static MailRow LocalRow(Draft draft) => new(new StoredMessage(LocalId + draft.Id.ToString(CultureInfo.InvariantCulture), draft.Mail.Subject,
         "To " + string.Join(", ", draft.Mail.To.Select(MessageParser.DisplayName)), draft.Changed, "Only on this computer so far", false, false), null);
@@ -124,7 +124,7 @@ public partial class MainWindow
     private void StartCompose(OutgoingMail mail, bool isReply, long id = 0, string? unid = null)
     {
         (_draftId, _draftUnid, _isReply) = (id, unid, isReply);
-        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, MyDomain) { CheckSpelling = Chosen.CheckSpelling };
+        var view = _compose = new ComposeView(mail, isReply, typed => _store.People(typed, 8), Named, OurDomains) { CheckSpelling = Chosen.CheckSpelling };
         view.Paused += () => { if (_compose == view) KeepDraft(); };
         view.SendRequested += Send;
         view.DiscardRequested += Discard;
@@ -184,6 +184,7 @@ public partial class MainWindow
     private void Discard()
     {
         if (_compose == null) return;
+        if ((_compose.IsChanged || _draftId != 0 || _draftUnid != null) && !ConfirmWindow.Ask(this, "Discard this message?", "What you wrote is deleted.", "Discard")) return;
         var (mail, isReply, id, unid, changed) = (_compose.Current, _isReply, _draftId, _draftUnid, _compose.IsChanged || _draftId != 0 || _draftUnid != null);
         HideCompose();
         if (id != 0) _store.RemoveDraft(id);

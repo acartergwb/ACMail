@@ -5,7 +5,7 @@ using System.Windows.Media;
 namespace ACMail.App;
 
 /// <summary>A line icon in the color of the text around it.</summary>
-public sealed class Icon : FrameworkElement
+public class Icon : FrameworkElement
 {
     private const double Grid = 24, Line = 1.7;
 

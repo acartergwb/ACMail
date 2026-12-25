@@ -80,9 +80,40 @@ public sealed class DataFolder
         return key;
     }
 
+    private string OpenedFolder => Path.Combine(_path, "opened");
+
+    /// <summary>Saves a copy of an attachment to be opened, in a folder of its own, and returns where it is.</summary>
+    public string SaveToOpen(string name, byte[] content)
+    {
+        RemoveOpened(TimeSpan.FromDays(1));
+        var (safe, folder) = (SafeFile.Name(name), Path.Combine(OpenedFolder, Guid.NewGuid().ToString("N")[..8]));
+        Directory.CreateDirectory(folder);
+        var end = Path.GetExtension(safe);
+        // Some apps can't open a file with a very long path.
+        var path = Path.Combine(folder, safe.Length > 100 ? safe[..(100 - end.Length)] + end : safe);
+        SafeFile.SaveToOpen(path, content);
+        return path;
+    }
+
+    /// <summary>Removes copies of attachments that were opened. One that is still open stays until the next time.</summary>
+    public void RemoveOpened(TimeSpan olderThan = default)
+    {
+        if (!Directory.Exists(OpenedFolder)) return;
+        foreach (var folder in new DirectoryInfo(OpenedFolder).GetDirectories().Where(f => DateTime.UtcNow - f.CreationTimeUtc >= olderThan))
+        {
+            try
+            {
+                foreach (var file in folder.GetFiles()) file.Attributes = FileAttributes.Normal;
+                folder.Delete(true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     /// <summary>Removes the local mail and its key. Nothing on Domino changes.</summary>
     public void DeleteMail()
     {
+        RemoveOpened();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         foreach (var file in new[] { KeyFile, MailFile, MailFile + "-wal", MailFile + "-shm" }) File.Delete(file);
     }
@@ -101,6 +132,7 @@ public sealed class DataFolder
     public void RemoveAll()
     {
         if (LoadAccount() is { } account) PasswordStore.Delete(account);
+        RemoveOpened();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(_path, true);
     }

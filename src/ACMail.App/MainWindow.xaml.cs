@@ -171,6 +171,7 @@ public partial class MainWindow : Window
     private async Task SyncAsync()
     {
         _sync.MailArrived += mail => Dispatcher.InvokeAsync(() => { OnArrived(mail.Count); Alert(mail); });
+        _sync.Moved += (folder, unids, read) => Dispatcher.InvokeAsync(() => OnMoved(folder, unids, read));
         _sync.StatusChanged += status => Dispatcher.InvokeAsync(() => Show(status));
         _sync.MailChanged += () => Dispatcher.InvokeAsync(async () => { await ReloadAsync(); if (_shown == null) await ShowOpenAsync(); });
         try { await Task.Run(() => _sync.RunAsync(_closing.Token)); }
@@ -660,8 +661,8 @@ public partial class MainWindow : Window
 
     private void OnNewFolder(object sender, RoutedEventArgs e)
     {
-        _justMoved = null;
-        if (NewFolder() is not null && _justMoved == null) ShowToast("Folder created", null);
+        _moving = false;
+        if (NewFolder() is not null && !_moving) ShowToast("Folder created", null);
     }
 
     /// <summary>Asks for a name and makes the folder. Null when that didn't happen, or Domino hasn't listed it yet.</summary>
@@ -680,7 +681,7 @@ public partial class MainWindow : Window
                 catch (DominoException e) { return new("The folder was not made. " + e.Message); }
             }
             asked = choice.Rules is { Rules.Count: > 0 };
-            return made != null && choice.Rules is { Rules.Count: > 0 } ? await SaveRulesAsync(made, choice) : null;
+            return made != null && choice.Rules is { Rules.Count: > 0 } ? SaveRules(made, choice) : null;
         }, RulesFor(null));
         window.ShowDialog();
         if (exists && made == null) ShowToast(asked ? "Folder created. Domino hasn't listed it yet, so add its rules in a minute." : "Folder created", null);

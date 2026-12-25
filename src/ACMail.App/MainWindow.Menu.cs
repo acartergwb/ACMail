@@ -99,19 +99,19 @@ public partial class MainWindow
     private async Task EditRulesAsync(Folder folder)
     {
         CloseMenu();
-        _justMoved = null;
+        _moving = false;
         var now = folder;
         var saved = new FolderWindow(this, $"Edit {folder.Name}", "Save", folder.Name, async choice =>
         {
             (now, var problem) = await RenamedAsync(now, choice.Name);
-            return problem ?? await SaveRulesAsync(now, choice);
+            return problem ?? SaveRules(now, choice);
         }, RulesFor(folder), true).ShowDialog() == true;
-        if (saved && _justMoved == null) ShowToast("Rules saved", null);
+        if (saved && !_moving) ShowToast("Rules saved", null);
         await ReloadAsync();
     }
 
-    /// <summary>What was moved by the last rules saved, so the message about it isn't replaced by another.</summary>
-    private Folder? _justMoved;
+    /// <summary>The rules just saved are moving mail, and the message about that shouldn't be replaced by another.</summary>
+    private bool _moving;
 
     /// <param name="folder">Null for a new one, whose place in the list isn't known yet.</param>
     private RulesContext RulesFor(Folder? folder) => new(folder == null ? null : _sync.Rules.GetValueOrDefault(folder.Id), typed => _store.People(typed, 6), () => _store.ForRules(),
@@ -125,34 +125,26 @@ public partial class MainWindow
         _sync.Rules = all;
     }
 
-    /// <summary>Saves the rules, and then moves the mail that was asked for.</summary>
-    private async Task<SaveProblem?> SaveRulesAsync(Folder folder, FolderChoice choice)
+    /// <summary>Saves the rules, and has the mail that was asked for moved in the background.</summary>
+    private SaveProblem? SaveRules(Folder folder, FolderChoice choice)
     {
         if (choice.Rules is not { } rules) return null;
         try { SetRules(folder.Id, rules); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new("The rules were not saved. " + e.Message, false); }
         var unids = choice.Move.Select(m => m.Unid).ToList();
         if (unids.Count == 0) return null;
-        var unread = rules.MarkRead ? choice.Move.Where(m => m.Unread).Select(m => m.Unid).ToList() : [];
         if (_open != null && unids.Contains(_open.Unid)) CloseMessage();
-        try
-        {
-            await Task.Run(async () =>
-            {
-                if (unread.Count > 0) await _sync.SetUnreadAsync(unread, false, _closing.Token);
-                await _sync.MoveAsync(unids, Folder.Inbox, folder, _closing.Token);
-            });
-        }
-        catch (OperationCanceledException) { return null; }
-        catch (DominoException e) { return new($"The rules are saved, but some messages were not moved. {e.Message} Save again to retry.", false); }
-        _justMoved = folder;
-        ShowToast($"{Count(unids.Count)} moved to {folder.Name}", async () =>
-        {
-            await _sync.MoveAsync(unids, folder, Folder.Inbox, _closing.Token);
-            if (unread.Count > 0) await _sync.SetUnreadAsync(unread, true, _closing.Token);
-        });
+        _sync.MoveLater(unids, folder, rules.MarkRead);
+        _moving = true;
+        ShowToast($"Moving {Count(unids.Count)} to {folder.Name}...", null);
         return null;
     }
+
+    private void OnMoved(Folder folder, IReadOnlyList<string> unids, IReadOnlyList<string> read) => ShowToast($"{Count(unids.Count)} moved to {folder.Name}", async () =>
+    {
+        await _sync.MoveAsync(unids, folder, Folder.Inbox, _closing.Token);
+        if (read.Count > 0) await _sync.SetUnreadAsync(read, true, _closing.Token);
+    });
 
     private async Task DeleteFolderAsync(Folder folder)
     {

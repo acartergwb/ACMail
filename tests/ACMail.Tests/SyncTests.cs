@@ -428,6 +428,8 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("Pat Moss", Assert.Single(_store.People("pmoss", 8)).Name);
         Assert.Equal("help@sisterco.example", Assert.Single(_store.People("help", 8)).Name);
         Assert.Empty(_store.People("private", 8));
+        // The domains of private addresses are not among these.
+        Assert.Equal(["company.example", "sisterco.example"], SyncEngine.Related(_store));
         Assert.Equal("dana@company.example", _store.AddressOf("dana q ruiz"));
         Assert.Null(_store.AddressOf("Everyone"));
         // Once real mail gives a name, it wins.

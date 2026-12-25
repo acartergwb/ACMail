@@ -16,7 +16,8 @@ public partial class PeopleBox : UserControl
     public Func<string, IReadOnlyList<Person>> Suggest { get; set; } = _ => [];
     /// <summary>Gives names to people known by address only.</summary>
     public Func<IReadOnlyList<string>, IReadOnlyList<string>> Named { get; set; } = people => people;
-    public string MyDomain { get; set; } = "";
+    /// <summary>The mail domains of the company and of related ones.</summary>
+    public IReadOnlyList<string> OurDomains { get; set; } = [];
     public event Action? Changed;
 
     public IReadOnlyList<string> People => _people;
@@ -55,7 +56,7 @@ public partial class PeopleBox : UserControl
         Changed?.Invoke();
     }
 
-    private bool IsOutside(string person) => !OutgoingMail.BareAddress(person).EndsWith("@" + MyDomain, StringComparison.OrdinalIgnoreCase);
+    private bool IsOutside(string person) => !OurDomains.Contains(OutgoingMail.BareAddress(person).Split('@')[^1], StringComparer.OrdinalIgnoreCase);
 
     private void Draw()
     {

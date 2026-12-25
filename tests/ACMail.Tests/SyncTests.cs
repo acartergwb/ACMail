@@ -650,4 +650,83 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(3, _store.UnreadIn()["F1"]);
         Assert.Equal(_domino.Projects.Count(m => m.Unread), _store.UnreadIn()["F1"]);
     }
+
+    // ---- big moves
+
+    private async Task<List<string>> Queue(int count, bool read = false)
+    {
+        await _sync.SyncOnceAsync(Ct);
+        var unids = _store.List(Folder.Inbox, 0, 500).Take(count).Select(m => m.Unid).ToList();
+        _sync.MoveLater(unids, Projects, read);
+        return unids;
+    }
+
+    [Fact]
+    public async Task A_big_move_goes_a_part_at_a_time_and_finds_new_mail_in_between()
+    {
+        for (var n = 200; n < 380; n++) _domino.Inbox.Add(new(n));
+        List<string> said = [], arrived = [];
+        (Folder Folder, int Count)? done = null;
+        _sync.StatusChanged += s => said.Add(s.Text);
+        _sync.MailArrived += m => arrived.AddRange(m.Select(x => x.Unid));
+        _sync.Moved += (f, unids, _) => done = (f, unids.Count);
+        await Queue(250);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((100, null), (_domino.Projects.Count, done));
+        var fresh = Arrive(900);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((200, [fresh]), (_domino.Projects.Count, arrived.ToArray()), (a, b) => a.Item1 == b.Item1 && a.Item2.SequenceEqual(b.Item2));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((250, (Projects, 250)), (_domino.Projects.Count, done!.Value));
+        Assert.Contains("Moving 100 of 250", said);
+        Assert.Equal("Up to date", said[^1]);
+        Assert.Equal(51, _store.Count(Folder.Inbox));
+    }
+
+    [Fact]
+    public async Task A_big_move_goes_on_after_a_restart()
+    {
+        await Queue(120, read: true);
+        await _sync.SyncOnceAsync(Ct);
+        var next = Engine();
+        await next.SyncOnceAsync(Ct);
+        await next.SyncOnceAsync(Ct);
+        Assert.Equal((120, 0), (_domino.Projects.Count, _domino.Projects.Count(m => m.Unread)));
+        Assert.Empty(_store.ToMove());
+    }
+
+    [Fact]
+    public async Task A_big_move_waits_while_domino_is_away()
+    {
+        await Queue(20);
+        _domino.Before = r => r.Method == HttpMethod.Patch ? throw new HttpRequestException("away") : null;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.SyncOnceAsync(Ct));
+        Assert.Equal((0, 20), (_domino.Projects.Count, _store.ToMove().Count));
+        _domino.Before = _ => null;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(20, _domino.Projects.Count);
+    }
+
+    [Fact]
+    public async Task A_message_domino_will_not_move_does_not_hold_up_the_rest()
+    {
+        var unids = await Queue(20);
+        _domino.Broken.Add(unids[5]);
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((19, 0), (_domino.Projects.Count, _store.ToMove().Count));
+        Assert.Equal(["inbox"], _store.FoldersOf(unids[5]));
+    }
+
+    [Fact]
+    public async Task What_left_the_inbox_or_lost_its_folder_is_not_moved()
+    {
+        var unids = await Queue(20);
+        await _sync.DeleteAsync([unids[0]], Folder.Inbox, Ct);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((19, 1), (_domino.Projects.Count, _domino.Trash.Count));
+        _sync.MoveLater([_store.List(Folder.Inbox, 0, 1)[0].Unid], new Folder("gone", "Gone"), false);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_store.ToMove());
+    }
 }

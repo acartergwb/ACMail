@@ -68,6 +68,8 @@ public sealed class MailStore
             CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY AUTOINCREMENT, unid TEXT, mail TEXT NOT NULL, changed INTEGER NOT NULL);
             -- Inbox mail that rules have had their one look at, or that the person put there. Never dropped either: mail must not be sorted twice.
             CREATE TABLE IF NOT EXISTS sorted (unid TEXT PRIMARY KEY) WITHOUT ROWID;
+            -- Inbox mail on its way to a folder. Kept, so that a big move goes on after a restart.
+            CREATE TABLE IF NOT EXISTS to_move (unid TEXT PRIMARY KEY, folder TEXT NOT NULL, mark_read INTEGER NOT NULL) WITHOUT ROWID;
             -- How much is unread in the person's own folders, which are never listed here in full.
             CREATE TABLE IF NOT EXISTS unread_in (folder TEXT PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -220,6 +222,24 @@ public sealed class MailStore
     });
 
     public void SetSorted(IReadOnlyList<string> unids) => Each(unids, "INSERT OR IGNORE INTO sorted VALUES ($unid)");
+
+    public void SetToMove(IReadOnlyList<string> unids, Folder to, bool markRead) =>
+        Each(unids, "INSERT OR REPLACE INTO to_move VALUES ($unid, $folder, $read)", ("$folder", to.Id), ("$read", markRead ? 1 : 0));
+
+    public void ForgetToMove(IReadOnlyList<string> unids) => Each(unids, "DELETE FROM to_move WHERE unid = $unid");
+    public void ForgetToMove(Folder to) => Write(c => Run(c, "DELETE FROM to_move WHERE folder = $folder", ("$folder", to.Id)));
+    public void RedirectToMove(Folder from, Folder to) => Write(c => Run(c, "UPDATE to_move SET folder = $to WHERE folder = $from", ("$from", from.Id), ("$to", to.Id)));
+
+    /// <summary>What is still to be moved, leaving out what has left the inbox some other way.</summary>
+    public IReadOnlyList<(string Unid, string Folder, bool MarkRead, bool Unread)> ToMove() => Write(c =>
+    {
+        Run(c, "DELETE FROM to_move WHERE unid NOT IN (SELECT unid FROM message WHERE id IN (SELECT id FROM place WHERE folder = 'inbox'))");
+        using var command = Command(c, "SELECT m.unid, t.folder, t.mark_read, m.unread FROM to_move t JOIN message m ON m.unid = t.unid ORDER BY t.folder, m.date DESC");
+        using var r = command.ExecuteReader();
+        var found = new List<(string, string, bool, bool)>();
+        while (r.Read()) found.Add((r.GetString(0), r.GetString(1), r.GetInt32(2) != 0, r.GetInt32(3) != 0));
+        return found;
+    });
 
     /// <summary>The inbox as rules see it, newest first, or only some of it.</summary>
     public IReadOnlyList<InboxMail> ForRules(IReadOnlyCollection<string>? only = null) => Read(c =>

@@ -41,8 +41,63 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
+    /// <summary>All the mail asked for is in the folder: the messages, and which of them were marked read on the way.</summary>
+    public event Action<Folder, IReadOnlyList<string>, IReadOnlyList<string>>? Moved;
     /// <summary>Unread mail that wasn't there at the last check.</summary>
     public event Action<IReadOnlyList<MailEntry>>? MailArrived;
+
+    private bool _moreToMove;
+    private int _toMove;
+    private readonly List<string> _moved = [], _movedRead = [];
+
+    /// <summary>Moves inbox mail to a folder in the background. It goes on after a restart, or when Domino is back.</summary>
+    public void MoveLater(IReadOnlyList<string> unids, Folder to, bool markRead)
+    {
+        store.SetToMove(unids, to, markRead);
+        if (_askedFor.CurrentCount == 0) _askedFor.Release();
+    }
+
+    /// <summary>One request's worth. True when there is more.</summary>
+    private async Task<bool> MoveSomeAsync(CancellationToken ct)
+    {
+        var waiting = store.ToMove();
+        if (waiting.Count == 0) { _toMove = 0; return false; }
+        _toMove = Math.Max(_toMove, _moved.Count + waiting.Count);
+        if (_toMove > DominoClient.MostAtOnce) Report(SyncState.Working, $"Moving {_moved.Count:N0} of {_toMove:N0}");
+        var folder = Folders(store).FirstOrDefault(f => f.Id == waiting[0].Folder);
+        // The folder is gone, so there is nowhere to move it to.
+        if (folder == null) { store.ForgetToMove(new Folder(waiting[0].Folder, "")); return waiting.Any(w => w.Folder != waiting[0].Folder); }
+
+        var some = waiting.Where(w => w.Folder == folder.Id).Take(DominoClient.MostAtOnce).ToList();
+        try { await MoveAsync(some); }
+        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
+        {
+            // One message Domino won't move must not hold up the rest, nor be tried for ever.
+            var refused = 0;
+            foreach (var one in some)
+                try { await MoveAsync([one]); }
+                catch (DominoException again) when (again.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { refused++; store.ForgetToMove([one.Unid]); }
+            log($"moving: {refused} of {some.Count} refused");
+        }
+        var left = store.ToMove();
+        if (left.Any(w => w.Folder == folder.Id)) return true;
+        log($"moved {_moved.Count} messages");
+        if (_moved.Count > 0) Moved?.Invoke(folder, [.. _moved], [.. _movedRead]);
+        _moved.Clear();
+        _movedRead.Clear();
+        _toMove = 0;
+        return left.Count > 0;
+
+        async Task MoveAsync(List<(string Unid, string Folder, bool MarkRead, bool Unread)> these)
+        {
+            var (unids, unread) = (these.Select(w => w.Unid).ToList(), these.Where(w => w.MarkRead && w.Unread).Select(w => w.Unid).ToList());
+            if (unread.Count > 0) await SetUnreadAsync(unread, false, ct);
+            _movedRead.AddRange(unread);
+            await this.MoveAsync(unids, Folder.Inbox, folder, ct);
+            store.ForgetToMove(unids);
+            _moved.AddRange(unids);
+        }
+    }
 
     /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
     public void Refresh()
@@ -60,6 +115,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             try
             {
                 await SyncOnceAsync(ct);
+                if (_moreToMove) continue;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (DominoException e)
@@ -110,6 +166,10 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
         }
+
+        // Part of a big move at a time, with a look for new mail in between.
+        _moreToMove = await MoveSomeAsync(ct);
+        if (_moreToMove) return;
 
         var safe = await CheckDownloadingKeepsUnreadAsync(newest, ct);
         await DownloadBodiesAsync(safe, ct);
@@ -227,7 +287,9 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             await domino.RenameFolderAsync(folder, name, ct);
             SaveFolders(Folders(store).Select(f => f.Id == folder.Id ? renamed : f));
         });
-        return await ListedAsync(name, ct) ?? renamed;
+        var listed = await ListedAsync(name, ct) ?? renamed;
+        if (listed.Id != folder.Id) store.RedirectToMove(folder, listed);
+        return listed;
     }
 
     /// <summary>
@@ -239,6 +301,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         var inbox = store.Fact(InboxId);
         if (string.IsNullOrEmpty(inbox)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
         if (await domino.HasFoldersInsideAsync(folder, ct)) throw new DominoException(DominoProblem.Refused, "It has other folders inside it. Delete those first.");
+        store.ForgetToMove(folder);
         try
         {
             await WhileChangingAsync(async () =>

@@ -221,6 +221,8 @@ To try an install or update without touching the real app, build with another `A
 - A rule gives each message that is new to the inbox one look. Mail that was there before, or that
   someone puts back, is left alone, and so is a message when it can't be told whether it matches.
 - When several folders match, the first in the list gets the message.
+- Moving inbox mail that already matches is done by the mail check, 100 messages at a time with a
+  look for new mail in between. What is left is kept on disk, so it goes on after a restart.
 - Unread counts for folders come from Domino every 10 minutes, and are kept current in between.
 - The filter works on whole lists. The inbox is always here in full. Another folder is fetched
   in full when a filter or another order is chosen. Whether a message has files comes from the

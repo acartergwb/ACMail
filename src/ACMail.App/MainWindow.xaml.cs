@@ -323,7 +323,8 @@ public partial class MainWindow : Window
 
     private async void OnScroll(object sender, ScrollChangedEventArgs e)
     {
-        if (_filling || _rows.Count == 0 || e.VerticalChange <= 0 || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 20) return;
+        // Two screens ahead, so that older mail is there by the time it is reached.
+        if (_filling || _rows.Count == 0 || e.VerticalChange <= 0 || e.VerticalOffset + 3 * e.ViewportHeight < e.ExtentHeight) return;
         if (_rows.Count >= _wanted) { _wanted += PageSize; await ReloadAsync(); }
         else if (IsFetched(_folder) && SearchBox.Text == "" && !_wholeLists.Contains(_folder.Id)) { _wanted += PageSize; await FetchListAsync(_rows.Count); }
     }

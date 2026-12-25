@@ -57,6 +57,7 @@ public partial class App : Application
         _data = Program.OpenData();
         Preferences = _saved = _data.LoadPreferences();
         ApplyLook();
+        Wheel.Start();
         SystemEvents.UserPreferenceChanged += (_, change) => { if (change.Category == UserPreferenceCategory.General) Dispatcher.Invoke(ApplyLook); };
         _data.Log($"started {Program.Version}");
 

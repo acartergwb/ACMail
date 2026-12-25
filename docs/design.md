@@ -14,7 +14,7 @@ The first version is mail only. No calendar.
 - Delete and Move happen at once, with Undo.
 - Every main action has a one-letter key, shown on its button.
 - Search is one box. It answers from the local copy.
-- Addresses outside your own mail domain are marked while writing.
+- Addresses outside the company and its related companies are marked while writing.
 - Pictures from the internet stay hidden until asked for.
 - Follows the Windows light or dark setting.
 
@@ -29,8 +29,8 @@ ACMail ships with no server in it. The first screen asks for:
 
 It signs in once to prove they work before saving anything. The address and user name go in
 `%LocalAppData%\ACMail.Data\settings.json`, and the password goes in Windows Credential Manager.
-The mail domain used to mark outside addresses is read from the signed-in account, not
-typed in or built in.
+The mail domain used to mark outside addresses is read from the signed-in account, and those
+of related companies from the directory. They are not typed in or built in.
 
 Signing out removes the password, the user name and the local mail, but keeps the server
 address, so it is entered once per computer. "Change server" on the sign-in screen replaces it.

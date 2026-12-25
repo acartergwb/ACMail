@@ -20,7 +20,7 @@ public partial class ComposeView : UserControl
     /// <summary>Raised a moment after typing stops.</summary>
     public event Action? Paused;
 
-    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, string myDomain)
+    public ComposeView(OutgoingMail start, bool isReply, Func<string, IReadOnlyList<Person>> suggest, Func<IReadOnlyList<string>, IReadOnlyList<string>> named, IReadOnlyList<string> ourDomains)
     {
         InitializeComponent();
         _start = start;
@@ -29,7 +29,7 @@ public partial class ComposeView : UserControl
         {
             box.Suggest = suggest;
             box.Named = named;
-            box.MyDomain = myDomain;
+            box.OurDomains = ourDomains;
             box.SetName(name);
             box.Set(people);
             box.Changed += OnChanged;

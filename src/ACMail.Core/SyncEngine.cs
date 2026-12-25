@@ -17,7 +17,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
     private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
-    internal const string DirectoryAsked = "directory asked";
+    internal const string DirectoryAsked = "directory asked", RelatedDomains = "related domains";
     private static readonly TimeSpan CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
 
     private readonly SemaphoreSlim _askedFor = new(0);
@@ -118,17 +118,21 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// <summary>The person's own folders, as of the last full check.</summary>
     public static IReadOnlyList<Folder> Folders(MailStore store) => store.Fact(FolderList) is { } saved ? JsonSerializer.Deserialize<List<Folder>>(saved)! : [];
 
+    /// <summary>The mail domains of the company and related ones, as of the last look at the directory.</summary>
+    public static IReadOnlyList<string> Related(MailStore store) => store.Fact(RelatedDomains)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
     /// <summary>Once a day. When it is refused, the people from mail on this computer are suggested instead.</summary>
     private async Task FetchDirectoryAsync(CancellationToken ct)
     {
-        if (long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
+        if (store.Fact(RelatedDomains) != null && long.TryParse(store.Fact(DirectoryAsked), out var asked) && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(asked) < DirectoryEvery) return;
         AddressBook? book;
         // Mail matters more. This is tried again at the next full check.
         try { book = await domino.PeopleAsync(ct); }
         catch (DominoException e) { log($"directory: {e.Problem}"); return; }
         if (book is { Listed.Count: > 0 }) store.SaveDirectory(book);
+        if (book != null || store.Fact(RelatedDomains) == null) store.SetFact(RelatedDomains, string.Join(' ', book?.Related ?? []));
         store.SetFact(DirectoryAsked, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
-        log(book == null ? "directory: not available" : $"directory: {book.Listed.Count} people and groups, {book.FromGroups.Count} more from groups, {book.FromGroups.Count(p => !p.Name.Contains('@'))} of them with a name");
+        log(book == null ? "directory: not available" : $"directory: {book.Listed.Count} people and groups, {book.FromGroups.Count} more from groups, {book.FromGroups.Count(p => !p.Name.Contains('@'))} of them with a name, {book.Related.Count} domains");
     }
 
     private async Task FetchFoldersAsync(CancellationToken ct)

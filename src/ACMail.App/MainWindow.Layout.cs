@@ -54,7 +54,7 @@ public partial class MainWindow
         Pane.Visibility = !_shared || over ? Visibility.Visible : Visibility.Hidden;
         ListPart.Visibility = over ? Visibility.Hidden : Visibility.Visible;
         PaneBack.CornerRadius = new CornerRadius(_hasMenu ? 0 : 10, 0, 0, 0);
-        PaneBack.BorderThickness = new Thickness(_shared ? 0 : 1, 1, 0, 0);
+        PaneBack.BorderThickness = new Thickness(_hasMenu ? 0 : 1, 1, 0, 0);
         // Otherwise the focus would stay behind in the hidden list, and keys such as R would do nothing.
         if (opened && _compose == null) Pane.Focus();
         // The browser draws over everything, so there a note gets a row of its own.

@@ -38,6 +38,10 @@
           <Setter TargetName="Badge" Property="Background" Value="{DynamicResource Accent}"/>
           <Setter TargetName="BadgeText" Property="Foreground" Value="{DynamicResource OnAccent}"/>
         </DataTrigger>
+        <DataTrigger Binding="{Binding IsOwn}" Value="True">
+          <Setter TargetName="Badge" Property="Background" Value="{DynamicResource AccentBack}"/>
+          <Setter TargetName="BadgeText" Property="Foreground" Value="{DynamicResource Accent}"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding Folder.Id}" Value="flagged">
           <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource Flag}"/>
           <Setter TargetName="Mark" Property="Filled" Value="True"/>

@@ -9,16 +9,16 @@ public sealed record SyncStatus(SyncState State, string Text);
 
 /// <summary>
 /// Keeps the local copy current while going easy on the server. Every 30 seconds, or as chosen, it asks for
-/// the newest 50 rows of the inbox. Once an hour it compares the whole list. It downloads the
-/// text of recent mail only; older mail, sent mail and
-/// folders are fetched when someone opens them.
+/// the newest 50 rows of the inbox. Every 10 minutes it asks for the folders and what is unread in
+/// them, and once an hour it compares the whole inbox. It downloads the text of recent mail only;
+/// older mail, sent mail and what is in folders are fetched when someone opens them.
 /// </summary>
 public sealed class SyncEngine(DominoClient domino, MailStore store, Action<string> log)
 {
     private const int NewestCount = 50, WholeInboxCount = 10_000, RecentBodies = 200, BodiesAtOnce = 3, BodyBatch = 30;
-    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id";
+    private const string SafeToDownload = "downloading keeps mail unread", FolderList = "folders", InboxId = "inbox id", SortedSince = "sorted since";
     internal const string DirectoryAsked = "directory asked", RelatedDomains = "related domains";
-    private static readonly TimeSpan CompareEvery = TimeSpan.FromHours(1), DirectoryEvery = TimeSpan.FromDays(1);
+    private static readonly TimeSpan CompareEvery = TimeSpan.FromHours(1), FoldersEvery = TimeSpan.FromMinutes(10), DirectoryEvery = TimeSpan.FromDays(1);
 
     private readonly SemaphoreSlim _askedFor = new(0);
     private TimeSpan _checkEvery = TimeSpan.FromSeconds(30);
@@ -30,7 +30,11 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         set { if (value == _checkEvery) return; _checkEvery = value; if (_askedFor.CurrentCount == 0) _askedFor.Release(); }
     }
 
-    private DateTime _lastCompare = DateTime.MinValue;
+    private DateTime _lastCompare = DateTime.MinValue, _lastFolders = DateTime.MinValue;
+
+    /// <summary>What puts new mail in folders, by the id of the folder.</summary>
+    public IReadOnlyDictionary<string, FolderRules> Rules { get; set; } = new Dictionary<string, FolderRules>();
+
     // Counts the person's own changes. A list that was asked for before a change, or during
     // one, is out of date by the time it arrives and would undo the change on screen.
     private int _changes, _changing;
@@ -43,7 +47,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
     public void Refresh()
     {
-        _lastCompare = DateTime.MinValue;
+        _lastCompare = _lastFolders = DateTime.MinValue;
         Report(SyncState.Working, "Syncing...");
         if (_askedFor.CurrentCount == 0) _askedFor.Release();
     }
@@ -72,6 +76,13 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public async Task SyncOnceAsync(CancellationToken ct)
     {
         var newest = await CheckNewestAsync(ct);
+        if (DateTime.UtcNow - _lastFolders > FoldersEvery)
+        {
+            try { await FetchFoldersAsync(ct); }
+            // The inbox matters more than these. They are asked for again later.
+            catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"folders refused: {e.Problem}"); }
+            MailChanged?.Invoke();
+        }
 
         if (DateTime.UtcNow - _lastCompare > CompareEvery)
         {
@@ -81,19 +92,20 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             var inbox = await WholeInboxAsync(ct);
             if (IsCurrent(before))
             {
-                if (store.Replace(Folder.Inbox, inbox)) MailChanged?.Invoke();
+                var changed = store.Replace(Folder.Inbox, inbox);
                 _lastCompare = DateTime.UtcNow;
+                // Rules are for new mail. What is here the first time isn't.
+                if (store.Fact(SortedSince) == null)
+                {
+                    store.SetSorted(inbox.Select(m => m.Unid).ToList());
+                    // By the clock, since a message can be dated in the future. A day early is safe: what is here is marked.
+                    store.SetFact(SortedSince, DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds().ToString());
+                }
+                await SortAsync(ct);
+                if (changed) MailChanged?.Invoke();
             }
-            try
-            {
-                await FetchFoldersAsync(ct);
-                await FetchListAsync(Folder.Drafts, 0, NewestCount, ct);
-            }
-            catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino)
-            {
-                // The inbox matters more than these. They are asked for again at the next full check.
-                log($"folders or drafts refused: {e.Problem}");
-            }
+            try { await FetchListAsync(Folder.Drafts, 0, NewestCount, ct); }
+            catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"drafts refused: {e.Problem}"); }
             await FetchDirectoryAsync(ct);
             MailChanged?.Invoke();
             log($"whole inbox: {inbox.Count} messages, {inbox.Count(m => m.Unread)} unread, {timer.ElapsedMilliseconds} ms");
@@ -110,9 +122,53 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         var newest = await domino.ListAsync(Folder.Inbox, 0, NewestCount, ct);
         if (!IsCurrent(before)) return newest;
         var arrived = store.Arrivals(Folder.Inbox, newest);
-        if (store.ReplaceNewest(Folder.Inbox, newest)) MailChanged?.Invoke();
+        var changed = store.ReplaceNewest(Folder.Inbox, newest);
+        // Before anyone sees it, so that mail doesn't show up in the inbox only to leave it.
+        var read = await SortAsync(ct);
+        if (changed) MailChanged?.Invoke();
+        arrived = arrived.Where(m => !read.Contains(m.Unid)).ToList();
         if (arrived.Count > 0) MailArrived?.Invoke(arrived);
         return newest;
+    }
+
+    /// <summary>
+    /// Moves new mail to the first folder whose rules match it. Every message gets one look, so one that
+    /// the person moves back stays. Returns what was marked read on the way, which needs no alert.
+    /// </summary>
+    private async Task<IReadOnlySet<string>> SortAsync(CancellationToken ct)
+    {
+        var read = new HashSet<string>();
+        if (!long.TryParse(store.Fact(SortedSince), out var since) || store.Unsorted(DateTimeOffset.FromUnixTimeMilliseconds(since)) is not { Count: > 0 } fresh) return read;
+        var folders = Folders(store).Where(f => Rules.ContainsKey(f.Id)).Select(f => (Folder: f, Rules: Rules[f.Id])).ToList();
+        try
+        {
+            if (folders.Count > 0)
+            {
+                // Only what the list can't answer is downloaded, and only when that keeps mail unread.
+                var unsure = store.ForRules(fresh).Where(m => !m.IsWhole && folders.Select(f => f.Rules.Matches(m)).FirstOrDefault(a => a != false) == null && folders.Any(f => f.Rules.Matches(m) == null)).ToList();
+                if (store.Fact(SafeToDownload) == "yes")
+                    await Parallel.ForEachAsync(unsure, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (m, token) =>
+                    {
+                        try { store.SaveContent(m.Unid, await domino.MessageAsync(m.Unid, token)); }
+                        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { store.BodyFailed(m.Unid); }
+                    });
+                foreach (var group in store.ForRules(fresh).Select(m => (Mail: m, To: folders.FirstOrDefault(f => f.Rules.Matches(m) == true))).Where(m => m.To.Folder != null).GroupBy(m => m.To))
+                {
+                    var unread = group.Where(m => m.Mail.Unread).Select(m => m.Mail.Unid).ToList();
+                    if (group.Key.Rules.MarkRead && unread.Count > 0)
+                    {
+                        await SetUnreadAsync(unread, false, ct);
+                        read.UnionWith(unread);
+                    }
+                    await MoveAsync(group.Select(m => m.Mail.Unid).ToList(), Folder.Inbox, group.Key.Folder, ct);
+                    log($"rules moved {group.Count()} messages");
+                }
+            }
+            store.SetSorted(fresh);
+        }
+        // Tried again at the next check, since none of these are marked as sorted.
+        catch (DominoException e) when (e.Problem != DominoProblem.WrongPassword) { log($"rules stopped: {e.Problem}"); }
+        return read;
     }
 
     /// <summary>The person's own folders, as of the last full check.</summary>
@@ -138,9 +194,11 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     private async Task FetchFoldersAsync(CancellationToken ct)
     {
         var before = Volatile.Read(ref _changes);
-        var (inboxId, own) = await domino.FoldersAsync(ct);
+        var (inboxId, own, unread) = await domino.FoldersAsync(ct);
         // Asked again at the next check, since this list may be from before a folder was renamed or deleted.
-        if (!IsCurrent(before)) { _lastCompare = DateTime.MinValue; return; }
+        if (!IsCurrent(before)) { _lastFolders = DateTime.MinValue; return; }
+        _lastFolders = DateTime.UtcNow;
+        store.SaveUnreadIn(unread.Where(u => own.Any(f => f.Id == u.Key)).ToDictionary());
         store.SetFact(InboxId, inboxId);
         SaveFolders(own);
     }
@@ -194,7 +252,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                         var unids = part.Select(m => m.Unid).ToList();
                         await domino.MoveAsync(unids, inbox, ct);
                         store.Add(Folder.Inbox, part);
-                        store.Move(unids, folder, Folder.Inbox);
+                        Here(unids, folder, Folder.Inbox);
                         moved.UnionWith(unids);
                     }
                 }
@@ -217,7 +275,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         {
             // The change was made, so this must not look like a failure and be tried again. The next check lists it.
             log($"folders after a change: {e.Problem}");
-            _lastCompare = DateTime.MinValue;
+            _lastFolders = DateTime.MinValue;
         }
         MailChanged?.Invoke();
         return Folders(store).FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -231,7 +289,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         if (!IsCurrent(before)) return page.Count == count;
         if (skip > 0) store.Add(folder, page);
         else if (page.Count == count) store.ReplaceNewest(folder, page);
-        else store.Replace(folder, page);
+        else { store.Replace(folder, page); store.CountUnreadIn(folder); }
         return page.Count == count;
     }
 
@@ -303,14 +361,21 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     {
         var id = to == Folder.Inbox ? store.Fact(InboxId) : to.Id;
         if (string.IsNullOrEmpty(id)) throw new DominoException(DominoProblem.Refused, "ACMail doesn't know your inbox yet. Try again in a minute.");
-        return ChangeAsync(unids, some => store.Move(some, from, to), some => domino.MoveAsync(some, id, ct), some => store.Move(some, to, from));
+        return ChangeAsync(unids, some => Here(some, from, to), some => domino.MoveAsync(some, id, ct), some => store.Move(some, to, from));
+    }
+
+    /// <summary>Mail that someone puts in the inbox isn't new, so rules leave it there. Not used to undo a change that failed.</summary>
+    private void Here(IReadOnlyList<string> unids, Folder from, Folder to)
+    {
+        store.Move(unids, from, to);
+        if (to == Folder.Inbox) store.SetSorted(unids);
     }
 
     public Task DeleteAsync(IReadOnlyList<string> unids, Folder from, CancellationToken ct) =>
         ChangeAsync(unids, some => store.Delete(some, from), some => domino.SetDeletedAsync(some, true, ct), some => store.Restore(some, from));
 
     public Task RestoreAsync(IReadOnlyList<string> unids, Folder to, CancellationToken ct) =>
-        ChangeAsync(unids, some => store.Restore(some, to), some => domino.SetDeletedAsync(some, false, ct), some => store.Delete(some, to));
+        ChangeAsync(unids, some => Here(some, Folder.Trash, to), some => domino.SetDeletedAsync(some, false, ct), some => store.Delete(some, to));
 
     /// <summary>Takes messages out of the trash. Domino decides which list each goes back to, so the inbox is checked again.</summary>
     public async Task PutBackAsync(IReadOnlyList<string> unids, CancellationToken ct)

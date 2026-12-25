@@ -66,6 +66,10 @@ public sealed class MailStore
             CREATE TABLE IF NOT EXISTS colleague (address TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL, full TEXT NOT NULL);
             -- Unsent work, not a copy of anything on Domino. Never dropped when Version changes.
             CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY AUTOINCREMENT, unid TEXT, mail TEXT NOT NULL, changed INTEGER NOT NULL);
+            -- Inbox mail that rules have had their one look at, or that the person put there. Never dropped either: mail must not be sorted twice.
+            CREATE TABLE IF NOT EXISTS sorted (unid TEXT PRIMARY KEY) WITHOUT ROWID;
+            -- How much is unread in the person's own folders, which are never listed here in full.
+            CREATE TABLE IF NOT EXISTS unread_in (folder TEXT PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             PRAGMA user_version = {Version};
             DELETE FROM place WHERE folder = '{Folder.Trash.Id}';
@@ -141,7 +145,10 @@ public sealed class MailStore
     /// <summary>Drops the copy of what is on Domino, to be filled again. Unsent work stays.</summary>
     public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
 
-    public void SetUnread(IReadOnlyList<string> unids, bool unread) => Each(unids, "UPDATE message SET unread = $on WHERE unid = $unid", ("$on", unread ? 1 : 0));
+    public void SetUnread(IReadOnlyList<string> unids, bool unread) => Each(unids, """
+        UPDATE unread_in SET count = max(0, count + CASE $on WHEN 1 THEN 1 ELSE -1 END) WHERE folder IN (SELECT folder FROM place WHERE id = (SELECT id FROM message WHERE unid = $unid AND unread <> $on));
+        UPDATE message SET unread = $on WHERE unid = $unid;
+        """, ("$on", unread ? 1 : 0));
 
     public void SetFlagged(IReadOnlyList<string> unids, bool flagged) => Each(unids, "UPDATE message SET flagged = $on WHERE unid = $unid", ("$on", flagged ? 1 : 0));
 
@@ -162,6 +169,8 @@ public sealed class MailStore
     });
 
     public void Move(IReadOnlyList<string> unids, Folder from, Folder to) => Each(unids, """
+        UPDATE unread_in SET count = count + 1 WHERE folder = $to AND EXISTS (SELECT 1 FROM message WHERE unid = $unid AND unread = 1 AND id NOT IN (SELECT id FROM place WHERE folder = $to));
+        UPDATE unread_in SET count = max(0, count - 1) WHERE folder = $from AND EXISTS (SELECT 1 FROM message WHERE unid = $unid AND unread = 1 AND id IN (SELECT id FROM place WHERE folder = $from));
         INSERT OR IGNORE INTO place SELECT $to, id FROM message WHERE unid = $unid;
         DELETE FROM place WHERE folder = $from AND id = (SELECT id FROM message WHERE unid = $unid);
         """, ("$to", to.Id), ("$from", from.Id));
@@ -179,6 +188,62 @@ public sealed class MailStore
     /// <summary>The same for the newest part of a list. Mail older than the oldest entry is left alone.</summary>
     public bool ReplaceNewest(Folder folder, IReadOnlyCollection<MailEntry> newest) =>
         newest.Count > 0 && Write(c => Match(c, folder, newest, newest.Min(e => e.Date).ToUnixTimeMilliseconds()));
+
+    public void SaveUnreadIn(IReadOnlyDictionary<string, int> folders) => Write(c =>
+    {
+        Run(c, "DELETE FROM unread_in");
+        foreach (var (folder, count) in folders) Run(c, "INSERT INTO unread_in VALUES ($folder, $count)", ("$folder", folder), ("$count", count));
+        return true;
+    });
+
+    /// <summary>For a folder that has just been listed here in full.</summary>
+    public void CountUnreadIn(Folder folder) => Write(c => Run(c,
+        "UPDATE unread_in SET count = (SELECT count(*) FROM message WHERE unread = 1 AND id IN (SELECT id FROM place WHERE folder = $folder)) WHERE folder = $folder", ("$folder", folder.Id)));
+
+    public IReadOnlyDictionary<string, int> UnreadIn() => Read(c =>
+    {
+        using var command = Command(c, "SELECT folder, count FROM unread_in");
+        using var r = command.ExecuteReader();
+        var found = new Dictionary<string, int>();
+        while (r.Read()) found[r.GetString(0)] = r.GetInt32(1);
+        return found;
+    });
+
+    /// <summary>Inbox mail that rules haven't looked at. Older mail that turns up isn't new, so it is left alone.</summary>
+    public IReadOnlyList<string> Unsorted(DateTimeOffset since) => Read(c =>
+    {
+        using var command = Command(c, "SELECT unid FROM message WHERE date > $since AND id IN (SELECT id FROM place WHERE folder = 'inbox') AND unid NOT IN (SELECT unid FROM sorted)", ("$since", since.ToUnixTimeMilliseconds()));
+        using var r = command.ExecuteReader();
+        var found = new List<string>();
+        while (r.Read()) found.Add(r.GetString(0));
+        return found;
+    });
+
+    public void SetSorted(IReadOnlyList<string> unids) => Each(unids, "INSERT OR IGNORE INTO sorted VALUES ($unid)");
+
+    /// <summary>The inbox as rules see it, newest first, or only some of it.</summary>
+    public IReadOnlyList<InboxMail> ForRules(IReadOnlyCollection<string>? only = null) => Read(c =>
+    {
+        // Until a message is downloaded its sender may be known by name only. A name two people share says nothing.
+        var known = new Dictionary<string, string?>(StringComparer.CurrentCultureIgnoreCase);
+        using (var people = Command(c, "SELECT name, full, address FROM colleague UNION ALL SELECT name, '', address FROM person WHERE name NOT LIKE '%@%'"))
+        using (var r = people.ExecuteReader())
+            while (r.Read())
+                foreach (var name in new[] { r.GetString(0), r.GetString(1) }.Distinct().Where(n => n != ""))
+                    known[name] = known.TryGetValue(name, out var other) && other != r.GetString(2) ? null : r.GetString(2);
+        using var command = Command(c, $"SELECT unid, {ShownSender}, sender, subject, has_body, from_address, sent_to, cc, text, attachments, has_files, unread FROM message WHERE id IN (SELECT id FROM place WHERE folder = 'inbox') ORDER BY date DESC, id DESC");
+        using var row = command.ExecuteReader();
+        var found = new List<InboxMail>();
+        while (row.Read())
+        {
+            if (only?.Contains(row.GetString(0)) == false) continue;
+            var (whole, sender) = (row.GetInt32(4) != 0, row.GetString(2));
+            var address = whole && row.GetString(5) != "" ? OutgoingMail.BareAddress(row.GetString(5)) : sender.Contains('@') ? OutgoingMail.BareAddress(sender) : known.GetValueOrDefault(sender);
+            found.Add(new(row.GetString(0), row.GetString(1), address, whole ? [.. MessageParser.Names(row.GetString(6)), .. MessageParser.Names(row.GetString(7))] : null,
+                row.GetString(3), whole ? row.GetString(8) : null, whole ? row.GetString(9) != "[]" : row.IsDBNull(10) ? null : row.GetInt32(10) != 0, row.GetInt32(11) != 0, whole));
+        }
+        return found;
+    });
 
     /// <summary>Adds older rows to a list and drops nothing.</summary>
     public bool Add(Folder folder, IReadOnlyCollection<MailEntry> older) => Write(c => SaveIn(c, folder, older));

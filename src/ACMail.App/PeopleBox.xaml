@@ -10,16 +10,7 @@
     </ScrollViewer>
     <Popup x:Name="Suggestions" PlacementTarget="{Binding ElementName=Typed}" StaysOpen="False" AllowsTransparency="True">
       <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="4" Width="380">
-        <ListBox x:Name="Found" Background="Transparent" BorderThickness="0" Focusable="False" ItemContainerStyle="{StaticResource Row}" PreviewMouseLeftButtonUp="OnPick" AutomationProperties.Name="Suggestions">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <StackPanel>
-                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Text}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding Address}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <ListBox x:Name="Found" Background="Transparent" BorderThickness="0" Focusable="False" ItemContainerStyle="{StaticResource Row}" ItemTemplate="{StaticResource PersonRow}" PreviewMouseLeftButtonUp="OnPick" AutomationProperties.Name="Suggestions"/>
       </Border>
     </Popup>
   </Grid>

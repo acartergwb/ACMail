@@ -163,6 +163,9 @@ public static class Agenda
         return [.. found.Where(o => IsComing(o, now)).OrderBy(o => o.Start), .. found.Where(o => !IsComing(o, now)).OrderByDescending(o => o.Start)];
     }
 
+    /// <summary>How many events of today aren't over yet. One that takes all day is never over, so it doesn't count.</summary>
+    public static int LeftToday(IEnumerable<CalendarEvent> events, DateTime now) => Between(events, now.Date, now.Date.AddDays(1)).Count(o => !o.IsLong && IsComing(o, now));
+
     public static bool IsComing(Occurrence o, DateTime now) => o.End > now || o.Start >= now;
 
     public static IReadOnlyList<string> Words(string typed) => typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).ToList();

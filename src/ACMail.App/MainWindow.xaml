@@ -77,9 +77,12 @@
   <DockPanel x:Name="Bar" DockPanel.Dock="Top" Height="36" LastChildFill="False">
     <Grid Margin="6,0,0,0" WindowChrome.IsHitTestVisibleInChrome="True">
       <RadioButton x:Name="MailChoice" GroupName="Sides" IsChecked="True" Checked="OnSideChosen" Width="38" Focusable="False" Style="{StaticResource TitleBarChoice}" ToolTip="Mail (Ctrl+1)" AutomationProperties.Name="Mail"><local:Icon Data="{StaticResource IconMail}"/></RadioButton>
-      <Border x:Name="UnreadBadge" Background="{DynamicResource Accent}" Height="13" MinWidth="13" CornerRadius="6.5" Padding="3,0" Margin="20,4,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"><TextBlock x:Name="UnreadText" Foreground="{DynamicResource OnAccent}" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+      <Border x:Name="UnreadBadge" Style="{StaticResource TitleBarBadge}"><TextBlock x:Name="UnreadText" Style="{StaticResource TitleBarCount}"/></Border>
     </Grid>
-    <RadioButton x:Name="CalendarChoice" GroupName="Sides" Checked="OnSideChosen" Width="38" Focusable="False" Style="{StaticResource TitleBarChoice}" ToolTip="Calendar (Ctrl+2)" AutomationProperties.Name="Calendar" WindowChrome.IsHitTestVisibleInChrome="True"><local:Icon Data="{StaticResource IconCalendar}"/></RadioButton>
+    <Grid WindowChrome.IsHitTestVisibleInChrome="True">
+      <RadioButton x:Name="CalendarChoice" GroupName="Sides" Checked="OnSideChosen" Width="38" Focusable="False" Style="{StaticResource TitleBarChoice}" ToolTip="Calendar (Ctrl+2)" AutomationProperties.Name="Calendar"><local:Icon Data="{StaticResource IconCalendar}"/></RadioButton>
+      <Border x:Name="TodayBadge" Style="{StaticResource TitleBarBadge}"><TextBlock x:Name="TodayText" Style="{StaticResource TitleBarCount}"/></Border>
+    </Grid>
     <StackPanel x:Name="WindowButtons" DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
       <Button x:Name="MinimizeButton" Click="OnMinimize" Width="46" Focusable="False" Style="{StaticResource TitleBarButton}" ToolTip="Minimize" AutomationProperties.Name="Minimize"><local:Icon Data="{StaticResource IconMinimize}" Width="16" Height="16"/></Button>
       <Button x:Name="MaximizeButton" Click="OnMaximize" Width="46" Focusable="False" Style="{StaticResource TitleBarButton}" ToolTip="Maximize" AutomationProperties.Name="Maximize"><local:Icon x:Name="MaximizeIcon" Data="{StaticResource IconMaximize}" Width="16" Height="16"/></Button>

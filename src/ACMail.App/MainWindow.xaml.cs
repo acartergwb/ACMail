@@ -129,6 +129,7 @@ public partial class MainWindow : Window
         if (_begun) return;
         _begun = true;
         await ReloadAsync();
+        await LoadEventsAsync();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         _syncing = SyncAsync();
     }
@@ -219,7 +220,7 @@ public partial class MainWindow : Window
         var searching = !string.IsNullOrWhiteSpace(typed);
         var (inUse, seen) = (App.InUse, _seen);
         var onTheWay = _onTheWay.ToHashSet();
-        var (rows, folders, own, fresh) = await Task.Run(() =>
+        var (rows, folders, own, fresh, unreadNow) = await Task.Run(() =>
         {
             var listed = searching ? _store.Search(typed, 0, wanted, filter, open) : _store.List(folder, 0, wanted, filter, open);
             var found = searching || filter.Sort != MailSort.Newest ? listed.Select(m => new MailRow(m, null)).ToList()
@@ -229,18 +230,18 @@ public partial class MainWindow : Window
                 // Drafts Domino doesn't have yet come first, in place of any older copy of them.
                 found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
             string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
-            var unread = _store.UnreadIn();
+            var (unread, inInbox) = (_store.UnreadIn(), _store.UnreadCount(Folder.Inbox));
             List<FolderRow> all =
             [
-                new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged, Count(_store.FlaggedCount())),
+                new(Folder.Inbox, Count(inInbox)), new(MailStore.Flagged, Count(_store.FlaggedCount())),
                 new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
             ];
-            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, Count(unread.GetValueOrDefault(f.Id)), true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen));
+            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, Count(unread.GetValueOrDefault(f.Id)), true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen), inInbox);
         });
         if (load != _loads) return;
         ShowCount(fresh);
-        _unreadCount = folders[0].Count;
-        ShowSideChosen();
+        _unread = unreadNow;
+        ShowCounts();
         ShowFolderName();
         ShowFilter();
         _filling = true;

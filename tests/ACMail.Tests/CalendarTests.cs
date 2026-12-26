@@ -433,6 +433,14 @@ public sealed class CalendarTests : IDisposable
     }
 
     [Fact]
+    public void Counts_what_is_left_of_today()
+    {
+        CalendarEvent[] events = [At("over", 8, 9), At("on now", 9, 11), At("later", 14, 15), At("moment", 16, 16), At("tomorrow", 33, 34), At("all day", 0, 24) with { Kind = EventKind.AllDay }, At("since yesterday", -2, 1)];
+        Assert.Equal(3, Agenda.LeftToday(events, Day.AddHours(10)));
+        Assert.Equal(0, Agenda.LeftToday(events, Day.AddHours(16.5)));
+    }
+
+    [Fact]
     public void Search_has_what_is_coming_first_and_says_where_it_was_found()
     {
         CalendarEvent[] events =

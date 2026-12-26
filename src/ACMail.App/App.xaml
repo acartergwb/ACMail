@@ -243,6 +243,26 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- A count on the corner of an icon in the title bar. -->
+    <Style x:Key="TitleBarBadge" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter Property="Height" Value="13"/>
+      <Setter Property="MinWidth" Value="13"/>
+      <Setter Property="CornerRadius" Value="6.5"/>
+      <Setter Property="Padding" Value="3,0"/>
+      <Setter Property="Margin" Value="20,4,0,0"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+    </Style>
+    <Style x:Key="TitleBarCount" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Style x:Key="TitleBarChoice" TargetType="RadioButton">
       <Setter Property="Foreground" Value="{DynamicResource Second}"/>
       <Setter Property="Template">

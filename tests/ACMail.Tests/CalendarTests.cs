@@ -168,7 +168,7 @@ public sealed class CalendarTests : IDisposable
         await _sync.SyncOnceAsync(Ct);
         _domino.IgnoresAnswers = true;
         var problem = await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "accepted", Ct));
-        Assert.Contains("still has the invitation as unanswered", problem.Message);
+        Assert.Contains("didn't keep it", problem.Message);
         Assert.True(Only.Unanswered);
         _domino.Before = r => r.RequestUri!.AbsolutePath.Contains("calendarresponse") ? throw new TaskCanceledException() : null;
         Assert.Contains("may have been sent", (await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "accepted", Ct))).Message);
@@ -179,13 +179,46 @@ public sealed class CalendarTests : IDisposable
     }
 
     [Fact]
-    public async Task Leaves_a_moved_meeting_and_a_series_to_notes()
+    public async Task Another_answer_takes_the_place_of_the_first()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        await _sync.SyncOnceAsync(Ct);
+        await _sync.AnswerAsync(Only, "accepted", Ct);
+        Assert.True(Only is { Answer: "accepted", CanAnswer: true, Unanswered: false });
+        await _sync.AnswerAsync(Only, "tentative", Ct);
+        Assert.Equal("tentative", Only.Answer);
+        _domino.IgnoresAnswers = true;
+        Assert.Contains("didn't keep it", (await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "declined", Ct))).Message);
+        Assert.Equal("tentative", Only.Answer);
+        _domino.IgnoresAnswers = false;
+        await _sync.AnswerAsync(Only, "declined", Ct);
+        Assert.Empty(_store.Events());
+        Assert.Equal(["accepted", "tentative", "declined", "declined"], _domino.Answers.Select(a => a.Answer));
+    }
+
+    [Fact]
+    public async Task Answers_a_series_at_once_and_a_new_time_by_its_own_document()
     {
         Notice("I", Meeting, Next.AddDays(-9), new JsonArray(Text(Next), Text(Next.AddDays(7))), repeats: true);
-        Notice("U", new('C', 32), Next.AddDays(-7), Text(Next.AddHours(2)));
+        var other = new string('C', 32);
+        _domino.Calendar.Add(new(1) { Unid = other, Kind = "3", Start = Next, End = Next.AddHours(1) });
+        var moved = Notice("U", other, Next.AddDays(-7), Text(Next.AddHours(2)));
         await _sync.SyncOnceAsync(Ct);
-        Assert.Equal(2, _store.Events().Count);
-        Assert.All(_store.Events(), e => Assert.True(e is { Unanswered: true, CanAnswer: false }));
+        await _sync.AnswerAsync(_store.Events().Single(e => e.Times.Count == 2), "accepted", Ct);
+        await _sync.AnswerAsync(_store.Events().Single(e => e.Moved), "accepted", Ct);
+        Assert.Equal([(Meeting, "accepted"), (moved, "accepted")], _domino.Answers);
+        (_domino.Calendar[0].Start, _domino.Calendar[0].Updated) = (Next.AddHours(2), "2");
+        await _sync.SyncOnceAsync(Ct);
+        Assert.DoesNotContain(_store.Events(), e => e.Unanswered);
+        Assert.Equal([Next, Next.AddHours(2), Next.AddDays(7)], Starts);
+    }
+
+    [Fact]
+    public async Task There_is_no_answer_to_an_event_of_ones_own()
+    {
+        _domino.Calendar.Add(new(1) { Kind = "3" });
+        await _sync.SyncOnceAsync(Ct);
+        Assert.False(Only.CanAnswer);
     }
 
     [Fact]

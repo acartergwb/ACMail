@@ -119,7 +119,9 @@ internal sealed class FakeDomino : HttpMessageHandler
             var answer = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["participantAction"]!;
             Answers.Add((id, answer));
             if (IgnoresAnswers) return new(HttpStatusCode.OK);
-            (asked["NoticeType"], asked["RespActTaken"]) = (answer == "declined" ? "R" : "A", "1");
+            (asked["NoticeType"], asked["RespActTaken"]) = (answer == "declined" ? "R" : answer == "tentative" ? "P" : "A", "1");
+            // The document of a new time is done with, and the meeting itself has it from then on.
+            if ((string?)asked["ApptUNID"] != id) { asked.Remove("CalendarDateTime"); return new(HttpStatusCode.OK); }
             if (answer == "declined") asked.Remove("CalendarDateTime"); else asked["Form"] = "Appointment";
             return new(HttpStatusCode.OK);
         }

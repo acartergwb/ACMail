@@ -8,6 +8,9 @@ namespace ACMail.App;
 /// <summary>All there is to know about an event, one line for each kind of thing.</summary>
 internal static class EventDetails
 {
+    private const double PersonHeight = 34;
+    private const int ShownPeople = 5;
+
     /// <param name="me">The person's own name, to say which guest they are.</param>
     public static StackPanel Lines(Occurrence o, string me)
     {
@@ -18,8 +21,11 @@ internal static class EventDetails
         if (e.HasGuests && e.Guests.Count > 0)
         {
             var people = new StackPanel();
-            foreach (var guest in e.Guests) people.Children.Add(Person(guest, me));
-            Add("People", people);
+            var isMine = e.Guests.Any(g => g.IsOrganizer && Same(g.Name, me));
+            foreach (var guest in e.Guests) people.Children.Add(Person(guest, me, isMine, e.Answer));
+            // A long list scrolls by itself, with half a line on show to say that there is more.
+            if (e.Guests.Count > ShownPeople) Add("People", new StackPanel { Children = { Words($"{e.Guests.Count} people", "Second"), new ScrollViewer { Content = people, MaxHeight = PersonHeight * (ShownPeople - .5), Margin = new Thickness(0, 8, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 14, 0) }.Named("People") } });
+            else Add("People", people);
         }
         if (e.Private) Add("Lock", Words("Private", size: 14));
         if (e.Notes != "") Add("Text", Reading(e.Notes));
@@ -42,26 +48,28 @@ internal static class EventDetails
         }
     }
 
-    /// <summary>Why there is no Edit button, or null when there is one.</summary>
+    /// <summary>Why there is no Edit button, for an event of the person's own. Nobody expects one on a meeting of someone else.</summary>
     private static string? Why(CalendarEvent e) =>
-        e.CanAnswer ? null
-        : e.Moved ? "This meeting has a new time, which you haven't answered. You can do that in Notes."
-        : e.Unanswered ? "You haven't answered this invitation. It repeats, so answer it in Notes."
-        : e.HasGuests ? "Meetings with guests can be changed or answered in Notes."
-        : e.Times.Count > 1 ? "Events that repeat can be changed in Notes."
-        : e.CanEdit ? null
-        : e.IsAllDay ? "All-day events can be changed in Notes."
-        : e.Kind == EventKind.Appointment ? "Events that go on past midnight can be changed in Notes." : "This kind of event can be changed in Notes.";
+        e.CanEdit || e.CanAnswer ? null
+        : e.HasGuests ? "Meetings with guests can't be changed yet."
+        : e.Times.Count > 1 ? "Events that repeat can't be changed yet."
+        : e.IsAllDay ? "All-day events can't be changed yet."
+        : e.Kind == EventKind.Appointment ? "Events that go on past midnight can't be changed yet." : "This kind of event can't be changed yet.";
 
     private static StackPanel Both(string first, string second) => new() { Children = { Words(first, size: 14), Words(second, "Second") } };
 
     /// <summary>Text that can be selected, to copy an address or a link out of it.</summary>
     private static TextBox Reading(string text) => new() { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 14, Style = (Style)Application.Current.FindResource("Bare"), IsTabStop = false, Margin = new Thickness(-2, 0, 0, 0) };
 
-    private static DockPanel Person(Guest guest, string me)
+    private static bool Same(string name, string other) => name.Equals(other, StringComparison.CurrentCultureIgnoreCase);
+
+    /// <param name="isMine">Only the organizer of a meeting is told who hasn't answered.</param>
+    private static DockPanel Person(Guest guest, string me, bool isMine, string myAnswer)
     {
-        var name = guest.Name.Equals(me, StringComparison.CurrentCultureIgnoreCase) ? guest.Name + " (you)" : guest.Name;
-        var (reply, color) = guest.IsOrganizer ? ("Organizer", "Second") : guest.Reply switch { "accepted" => ("Accepted", "Accent"), "declined" => ("Declined", "Bad"), "tentative" => ("Maybe", "Second"), null => ("", "Second"), _ => ("No reply yet", "Second") };
+        var isMe = Same(guest.Name, me);
+        var name = isMe ? guest.Name + " (you)" : guest.Name;
+        var said = isMe && myAnswer != "" ? myAnswer : guest.Reply;
+        var (reply, color) = guest.IsOrganizer ? ("Organizer", "Second") : said switch { "accepted" => ("Accepted", "Accent"), "declined" => ("Declined", "Bad"), "tentative" => ("Maybe", "Second"), _ when !isMine || said == null => ("", "Second"), _ => ("No reply yet", "Second") };
         var letters = Words(string.Concat(guest.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => w[..1])), size: 12, strong: true);
         (letters.HorizontalAlignment, letters.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
         var answer = Words(reply, color);
@@ -69,6 +77,6 @@ internal static class EventDetails
         DockPanel.SetDock(answer, Dock.Right);
         var who = Words(name, size: 14);
         who.VerticalAlignment = VerticalAlignment.Center;
-        return new() { Height = 34, Margin = new Thickness(0, -4, 0, 4), Children = { new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Margin = new Thickness(0, 0, 10, 0), Child = letters }.Colored(Border.BackgroundProperty, "Raised"), answer, who } };
+        return new() { Height = PersonHeight, Margin = new Thickness(0, -4, 0, 4), Children = { new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Margin = new Thickness(0, 0, 10, 0), Child = letters }.Colored(Border.BackgroundProperty, "Raised"), answer, who } };
     }
 }

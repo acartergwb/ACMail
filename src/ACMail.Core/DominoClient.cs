@@ -284,13 +284,13 @@ public sealed class DominoClient : IDisposable
         : SendAsync(HttpMethod.Post, $"{Pim}calendarresponse/default/{unid}", "application/json", ct, () => JsonBody(new JsonObject { ["participantAction"] = answer }));
 
     /// <summary>What has become of an invitation: whether it has an answer, and the event if it is on the calendar. Null when it is gone.</summary>
-    public async Task<(bool Answered, CalendarEvent? Event)?> InvitationAsync(CalendarEvent invitation, CancellationToken ct = default)
+    public async Task<(bool Answered, string Code, CalendarEvent? Event)?> InvitationAsync(CalendarEvent invitation, CancellationToken ct = default)
     {
         try
         {
             if (await JsonAsync($"{Pim}rawitem/{invitation.Unid}", ct) is not JsonObject document) throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
             var waits = EventParser.IsWaiting(document);
-            return (!waits, EventParser.IsDeclined(document) ? null : EventParser.FromDocument(new(invitation.Unid, "", invitation.Private, invitation.Guests, waits), document));
+            return (!waits, Text(document["NoticeType"]), EventParser.IsDeclined(document) ? null : EventParser.FromDocument(new(invitation.Unid, "", invitation.Private, invitation.Guests, waits), document));
         }
         catch (DominoException e) when (e.Problem == DominoProblem.Refused) { return null; }
     }

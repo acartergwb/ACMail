@@ -141,7 +141,7 @@ public partial class MainWindow
     {
         var title = CalendarParts.TitleOf(o.Event);
         var organizer = o.Event.Guests.FirstOrDefault(g => g.IsOrganizer)?.Name ?? "The organizer";
-        if (answer == "declined" && !ConfirmWindow.Ask(this, $"Decline {title}?", $"{EventWords.When(o)}. {organizer} is told, and it leaves your calendar.", "Decline")) return;
+        if (answer == "declined" && !ConfirmWindow.Ask(this, $"Decline {title}?", $"{(o.Event.Times.Count > 1 ? $"All {o.Event.Times.Count} dates" : EventWords.When(o))}. {organizer} is told, and it leaves your calendar.", "Decline")) return;
         Calendar.IsAnswering = true;
         ShowToast("Sending your answer", null);
         var sent = await TryAsync(() => Task.Run(() => _sync.AnswerAsync(o.Event, answer, _closing.Token)), "");

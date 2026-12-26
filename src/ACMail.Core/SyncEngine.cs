@@ -277,25 +277,27 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     /// </summary>
     public async Task AnswerAsync(CalendarEvent invitation, string answer, CancellationToken ct)
     {
-        if (!invitation.CanAnswer) throw new InvalidOperationException("This invitation can't be answered here.");
+        if (!invitation.CanAnswer) throw new InvalidOperationException("There is nothing to answer.");
         try { await domino.AnswerAsync(invitation.Unid, answer, ct); }
         catch (DominoException e) when (e.MayBeDone)
         {
             Refresh();
-            throw new DominoException(e.Problem, "Domino didn't answer, so your reply may have been sent. Check the invitation in Notes before you try again.") { MayBeDone = true };
+            throw new DominoException(e.Problem, "Domino didn't confirm your answer, so it may have been sent. If the calendar still shows your old answer in a minute, answer again.") { MayBeDone = true };
         }
         catch (DominoException e) when (e.IsGone)
         {
-            // Or the server has no way to answer, which it says in the same way.
-            if (await domino.InvitationAsync(invitation, ct) != null) throw;
+            // Or the server has no way to answer this, which it says in the same way.
+            if (await domino.InvitationAsync(invitation, ct) != null) throw new DominoException(e.Problem, "Domino can't take an answer to this one, so nothing was sent. Let the organizer know another way.");
             Forget(invitation.Unid);
             throw new DominoException(e.Problem, "This invitation was deleted somewhere else.") { IsGone = true };
         }
-        log($"invitation answered: {answer}");
         _ownEvents[invitation.Unid] = DateTime.UtcNow;
         var now = await domino.InvitationAsync(invitation, ct);
-        log(now is { } state ? $"after the answer: {(state.Answered ? "answered" : "still waiting")}, {(state.Event == null ? "not on the calendar" : "on the calendar")}" : "after the answer: gone");
-        if (now is { Answered: false }) throw new DominoException(DominoProblem.Refused, "Domino took your answer, but still has the invitation as unanswered. Check it in Notes.") { MayBeDone = true };
+        var kind = invitation.Moved ? "a new time" : invitation.Times.Count > 1 ? "a series" : "a meeting";
+        log($"answered {kind}: {(invitation.Answer == "" ? "nothing yet" : invitation.Answer)} to {answer}, " + (now is { } state ? $"now {(state.Answered ? "answered" : "waiting")}, code {state.Code}, {(state.Event == null ? "not on the calendar" : "on the calendar")}" : "now gone"));
+        // The first answer only has to be there. Another one has to be in place of it.
+        var kept = now == null || (invitation.Unanswered ? now.Value.Answered : answer == "declined" ? now.Value.Event == null : now.Value.Event?.Answer == answer);
+        if (!kept) { Refresh(); throw new DominoException(DominoProblem.Refused, "Domino took your answer but didn't keep it. Let the organizer know another way.") { MayBeDone = true }; }
         if (now is { Event: { } e2 } && answer != "declined") store.SaveEvent(e2, ""); else store.RemoveEvents([invitation.Unid]);
         CalendarChanged?.Invoke();
         // The invitation may have left the inbox.

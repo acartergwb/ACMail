@@ -83,6 +83,7 @@ public partial class MainWindow : Window
         OwnFolders.ItemsSource = _ownRows;
 
         _toastTimer.Tick += (_, _) => HideToast();
+        StartTitleBar();
         StartCalendar();
 
         Loaded += async (_, _) =>
@@ -101,7 +102,7 @@ public partial class MainWindow : Window
         App.ColorsChanged += ShowPage;
         App.UpdateIsReady += ShowUpdate;
         App.PreferencesChanged += OnPreferences;
-        SourceInitialized += (_, _) => ShowUpdate();
+        ShowUpdate();
         Closing += OnClosing;
         Closed += async (_, _) =>
         {
@@ -152,18 +153,6 @@ public partial class MainWindow : Window
             SayInBody(e is WebView2RuntimeNotFoundException ? "ACMail needs the Microsoft Edge WebView2 Runtime to show messages. Install it, then restart ACMail." : "The message view could not start. Restart ACMail to try again.");
         }
         catch (Exception) { }
-    }
-
-    private TitleButton? _update;
-
-    private void ShowUpdate()
-    {
-        // Needs a window that has been on screen. One that starts hidden gets it when it is opened.
-        if (App.UpdateReady is { } version && _update == null && new WindowInteropHelper(this).Handle != 0)
-        {
-            _update = new TitleButton(this, "Restart to update", "Update", $"Version {version} is ready", Update);
-            Arrange();
-        }
     }
 
     private void Update()
@@ -250,7 +239,8 @@ public partial class MainWindow : Window
         });
         if (load != _loads) return;
         ShowCount(fresh);
-        if (_switch != null) _switch.Unread = folders[0].Count;
+        _unreadCount = folders[0].Count;
+        ShowSideChosen();
         ShowFolderName();
         ShowFilter();
         _filling = true;

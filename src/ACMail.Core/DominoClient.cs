@@ -216,11 +216,33 @@ public sealed class DominoClient : IDisposable
     /// <summary>What is on the person's calendar between two moments, without the times.</summary>
     public async Task<IReadOnlyList<ListedEvent>> CalendarAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
     {
-        static string Moment(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         if (Parse(await SendAsync(HttpMethod.Get, $"{Calendar}?startdate={Moment(from)}&enddate={Moment(to)}", "application/json", ct, limit: ForMany)) is not JsonArray entries)
             throw new DominoException(DominoProblem.NotDomino, "Domino sent a calendar ACMail can't read.");
         return entries.OfType<JsonObject>().Select(EventParser.Listed).OfType<ListedEvent>().DistinctBy(e => e.Unid).ToList();
     }
+
+    /// <summary>
+    /// The documents behind the calendar that have a time from a moment on, without their text: events, invitations,
+    /// and notes that a meeting was moved or called off. Domino's list of events has only some of these.
+    /// </summary>
+    public async Task<IReadOnlyList<JsonObject>> CalendarDocumentsAsync(DateTimeOffset from, CancellationToken ct = default)
+    {
+        const int atOnce = 100, most = 2000;
+        var since = $"@dt('{Moment(from)}')";
+        var found = new List<JsonObject>();
+        foreach (var query in new[] { $"Form = 'Notice' and (CalendarDateTime >= {since} or StartDateTime >= {since})", $"Form = 'Appointment' and CalendarDateTime >= {since}" })
+            for (var skip = 0; skip < most; skip += atOnce)
+            {
+                var body = new JsonObject { ["type"] = "DQL", ["query"] = query, ["count"] = atOnce, ["skip"] = skip };
+                if (Parse(await SendAsync(HttpMethod.Post, Pim + "search", "application/json", ct, () => JsonBody(body), ForMany))?["result"] is not JsonArray part)
+                    throw new DominoException(DominoProblem.NotDomino, "Domino sent search results ACMail can't read.");
+                found.AddRange(part.OfType<JsonObject>());
+                if (part.Count < atOnce) break;
+            }
+        return found;
+    }
+
+    private static string Moment(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
     /// <summary>One event with its times. Null when it has none.</summary>
     public async Task<CalendarEvent?> EventAsync(ListedEvent listed, CancellationToken ct = default) =>

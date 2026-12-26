@@ -56,6 +56,9 @@ internal sealed class FakeDomino : HttpMessageHandler
     public int EventReads;
     public List<string> CalendarLists = [];
     public List<JsonObject> SavedEvents = [];
+    /// <summary>Documents that only a search finds, by their ids.</summary>
+    public Dictionary<string, JsonObject> Notices = [];
+    public bool RefusesSearch;
     /// <summary>A new or changed event isn't in the list yet.</summary>
     public bool ListLags, RefusesCalendar;
     public Func<HttpRequestMessage, HttpResponseMessage?> Before = _ => null;
@@ -107,6 +110,15 @@ internal sealed class FakeDomino : HttpMessageHandler
             return new(HttpStatusCode.OK);
         }
         if (path.StartsWith("/api/pim-v1/calendar/default")) return await CalendarAsync(request, path, ct);
+        if (path == "/api/pim-v1/search")
+        {
+            if (RefusesSearch) return new(HttpStatusCode.Forbidden);
+            var asked = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+            var form = ((string)asked["query"]!).Contains("'Notice'") ? "Notice" : "Appointment";
+            var all = Notices.Where(n => (string?)n.Value["Form"] == form).Select(n => { var one = n.Value.DeepClone().AsObject(); one.Remove("Body"); one["@meta"] = new JsonObject { ["unid"] = n.Key, ["revision"] = "1" }; return (JsonNode)one; });
+            return Json(new JsonObject { ["count"] = Notices.Count, ["result"] = new JsonArray(all.Skip((int)asked["skip"]!).Take((int)asked["count"]!).ToArray()) });
+        }
+        if (path.StartsWith("/api/pim-v1/rawitem/") && Notices.TryGetValue(path.Split('/')[4], out var notice)) return Json(notice.DeepClone());
         lock (Calendar)
         {
             // Mail is read at the same address.

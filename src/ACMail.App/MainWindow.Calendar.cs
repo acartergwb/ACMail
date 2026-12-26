@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using ACMail.Core;
 
@@ -10,11 +9,9 @@ namespace ACMail.App;
 public partial class MainWindow
 {
     public static readonly RoutedCommand ShowMailSide = new(), ShowCalendarSide = new();
-    /// <summary>How wide the switch is where there is no sidebar to go by.</summary>
-    private const double SwitchWithoutSide = 212;
 
-    private TitleSwitch? _switch;
     private bool _inCalendar;
+    private string _unreadCount = "";
     private int _eventLoads;
 
     private void StartCalendar()
@@ -25,7 +22,6 @@ public partial class MainWindow
         Calendar.NewAsked += NewEvent;
         Calendar.EditAsked += o => AskEvent(o, o.Start.Date);
         Calendar.DeleteAsked += o => _ = DeleteEventAsync(o);
-        SourceInitialized += (_, _) => { _switch = new TitleSwitch(this, ShowSide); Arrange(); };
     }
 
     private void OnMailSide(object sender, ExecutedRoutedEventArgs e) => ShowSide(false);
@@ -41,7 +37,7 @@ public partial class MainWindow
         CalendarSide.Visibility = When(calendar);
         RefreshButton.ToolTip = calendar ? "Check for changes now (F5)" : "Check for mail now (F5)";
         System.Windows.Automation.AutomationProperties.SetName(RefreshButton, calendar ? "Check for changes now" : "Check for mail now");
-        if (_switch != null) _switch.IsCalendar = calendar;
+        ShowSideChosen();
         Arrange();
         if (calendar) _ = LoadEventsAsync();
         // The focus would stay with something that is now hidden, and keys would go nowhere.
@@ -51,8 +47,7 @@ public partial class MainWindow
     /// <summary>Fits the calendar to the window, after the mail has been.</summary>
     private void ArrangeCalendar()
     {
-        if (_switch != null) _switch.SideWidth = _hasMenu ? SwitchWithoutSide : _side;
-        if (_update != null) _update.IsBrief = _hasMenu;
+        UpdateText.Text = _hasMenu ? "Update" : "Restart to update";
         Calendar.IsThin = _hasMenu;
         Calendar.Visibility = When(_inCalendar);
         if (!_inCalendar) return;

@@ -104,7 +104,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     // ---- the calendar
 
     private const int EventsAtOnce = 60;
-    private static readonly TimeSpan CalendarEvery = TimeSpan.FromMinutes(10), JustPast = TimeSpan.FromDays(31), Soon = TimeSpan.FromDays(183), WholeWay = TimeSpan.FromDays(365 * 20), Edge = TimeSpan.FromDays(2);
+    private static readonly TimeSpan CalendarEvery = TimeSpan.FromMinutes(10), JustPast = TimeSpan.FromDays(31), Soon = TimeSpan.FromDays(183), WholeWay = TimeSpan.FromDays(365 * 20), InvitedSince = TimeSpan.FromDays(183), Edge = TimeSpan.FromDays(2);
     /// <summary>A change can take some minutes to show in Domino's own list. Until then, what is here counts.</summary>
     private static readonly TimeSpan ListLags = TimeSpan.FromMinutes(10);
 
@@ -134,10 +134,19 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             _lastCalendar = DateTime.UtcNow;
             var (from, to) = whole ? (now - WholeWay, now + WholeWay) : (now - JustPast, now + Soon);
             var listed = await domino.CalendarAsync(from, to, ct);
+            // Always as far back: a time that was called off before that would come back. Without an answer, what is here of them stays.
+            var notices = await InvitationsAsync(now - InvitedSince, ct);
+            if (notices != null)
+            {
+                var own = listed.Select(e => e.Unid).ToHashSet();
+                var extra = notices.Events.Where(e => !own.Contains(e.Unid)).ToList();
+                if (whole) log($"calendar: {listed.Count} in Domino's list, {extra.Count(e => e.Unanswered)} invitations and {extra.Count(e => !e.Unanswered)} others besides");
+                listed = [.. listed.Where(e => !notices.Gone.Contains(e.Unid)).Select(e => notices.Without.TryGetValue(e.Unid, out var times) ? e with { Without = times, Stamp = e.Stamp + "|" + string.Join(',', times) } : e), .. extra];
+            }
             if (whole) _lastWholeCalendar = DateTime.UtcNow;
             var here = store.EventStamps();
             var there = listed.Select(e => e.Unid).ToHashSet();
-            var gone = here.Where(e => !there.Contains(e.Key) && !IsOwnChange(e.Key) && (whole || (e.Value.Starts > from + Edge && e.Value.Starts < to - Edge))).Select(e => e.Key).ToList();
+            var gone = here.Where(e => !there.Contains(e.Key) && !IsOwnChange(e.Key) && (whole || (e.Value.Starts > from + Edge && e.Value.Starts < to - Edge)) && (notices != null || !e.Value.Stamp.StartsWith(FromSearch, StringComparison.Ordinal))).Select(e => e.Key).ToList();
             store.RemoveEvents(gone);
             _toRead.Clear();
             // In case a change doesn't show in the list, what is on now is read again once an hour.
@@ -174,6 +183,20 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         if (CalendarRefused == !read && CalendarRead == (CalendarRead || read)) return;
         (CalendarRefused, CalendarRead) = (!read, CalendarRead || read);
         CalendarChanged?.Invoke();
+    }
+
+    /// <summary>At the start of the stamp of an event that isn't in Domino's own list.</summary>
+    private const string FromSearch = "search|";
+
+    /// <summary>Null when Domino doesn't let its documents be searched. The calendar goes on without them.</summary>
+    private async Task<EventParser.Notices?> InvitationsAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        try
+        {
+            var found = EventParser.FromSearch(await domino.CalendarDocumentsAsync(since, ct));
+            return found with { Events = found.Events.Select(e => e with { Stamp = FromSearch + e.Stamp }).ToList() };
+        }
+        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"invitations not read: {e.Problem}"); return null; }
     }
 
     /// <summary>

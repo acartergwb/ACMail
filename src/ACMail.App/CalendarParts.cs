@@ -45,7 +45,9 @@ internal static class CalendarParts
     /// <summary>An event as a colored block that can be pressed.</summary>
     public static Button Block(Occurrence o, UIElement content, (string, DateTime)? open, Action<FrameworkElement, Occurrence> pressed)
     {
-        var block = new Button { Tag = o, Content = content, Style = (Style)Application.Current.FindResource("EventBlock"), ToolTip = $"{TitleOf(o.Event)}\n{EventWords.Hours(o)}" }.Named($"{TitleOf(o.Event)}, {EventWords.When(o)}");
+        var block = new Button { Tag = o, Content = content, Style = (Style)Application.Current.FindResource("EventBlock"), ToolTip = $"{TitleOf(o.Event)}\n{EventWords.Hours(o)}{(o.Event.Unanswered ? "\nNot answered" : "")}" }.Named($"{TitleOf(o.Event)}, {EventWords.When(o)}{(o.Event.Unanswered ? ", not answered" : "")}");
+        // With a dashed line around it, as something that isn't settled yet.
+        if (o.Event.Unanswered) block.Uid = "unanswered";
         if (KeyOf(o) == open) block.SetResourceReference(Control.BorderBrushProperty, "Accent");
         block.Click += (_, _) => pressed(block, o);
         return block;

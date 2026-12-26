@@ -18,7 +18,8 @@ public sealed record EventRow(Occurrence Occurrence, string? Heading, string Top
     public double TimeWidth => IsFound ? 130 : 66;
     public TextAlignment TimeSide => IsFound ? TextAlignment.Left : TextAlignment.Right;
     public Visibility MarkSeen => IsFound ? Visibility.Collapsed : Visibility.Visible;
-    public string Spoken => $"{Title}, {EventWords.When(Occurrence)}";
+    public bool Unanswered => Occurrence.Event.Unanswered;
+    public string Spoken => $"{Title}, {EventWords.When(Occurrence)}{(Unanswered ? ", not answered" : "")}";
 }
 
 /// <summary>The person's own calendar: a day, a week, a month, a list, or what a search found.</summary>
@@ -288,7 +289,7 @@ public partial class CalendarView : UserControl
                 var day = o.Start.Date < from ? from : o.Start.Date;
                 var heading = (day == now.Date ? "Today, " : day == now.Date.AddDays(1) ? "Tomorrow, " : day.ToString("dddd, ")) + day.ToString("MMMM d");
                 var (top, bottom) = o.IsLong ? ("All day", "") : (EventWords.Clock(o.Start), o.End == o.Start ? "" : EventWords.Clock(o.End));
-                rows.Add(new(o, rows.Count > 0 && (rows[^1].Occurrence.Start.Date < from ? from : rows[^1].Occurrence.Start.Date) == day ? null : heading, top, bottom, TitleOf(o.Event), o.Event.Place != "" ? o.Event.Place : o.Event.Private ? "Private" : "No place", ""));
+                rows.Add(new(o, rows.Count > 0 && (rows[^1].Occurrence.Start.Date < from ? from : rows[^1].Occurrence.Start.Date) == day ? null : heading, top, bottom, TitleOf(o.Event), o.Event.Unanswered ? o.Event.Place == "" ? "Not answered" : "Not answered, " + o.Event.Place : o.Event.Place != "" ? o.Event.Place : o.Event.Private ? "Private" : "No place", ""));
             }
             RowsNote.Text = rows.Count > 0 || (IsRefused && _events.Count == 0) ? "" : !IsWhole && _events.Count == 0 ? "Getting your calendar." : from == now.Date ? $"Nothing coming up in {month:MMMM}." : $"Nothing in {month:MMMM yyyy}.";
         }

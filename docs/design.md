@@ -147,9 +147,9 @@ Problems seen in some versions of the API, to design around:
 
 ## Calendar
 
-Mail and Calendar are two sides of one window, with a switch between them in the title bar, as
-wide as the sidebar. Windows draws the title bar, so the switch is a small window kept in place
-over it, and Windows is told not to draw the app's name and icon there. A message being written
+Mail and Calendar are two sides of one window, with a switch between them in the corner of the
+title bar: two icons, where the side on show is green. Windows draws the title bar, so the switch
+is a small window kept in place over it, as high as the part of the bar that can be seen, and Windows is told not to draw the app's name and icon there. A message being written
 stays as it is while the calendar is on show.
 
 - Day, week, month and list. The week is Monday to Friday, and a day of the weekend joins it when

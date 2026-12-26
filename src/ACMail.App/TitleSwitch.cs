@@ -10,44 +10,27 @@ namespace ACMail.App;
 /// <summary>Goes between Mail and Calendar. It has the place in the title bar where Windows would write the app's name.</summary>
 internal sealed class TitleSwitch : TitlePart
 {
-    private const double Edge = 10, RoomForAll = 200;
     private const int NonClient = 1, NoCaption = 0x1, NoIcon = 0x2;
 
     private readonly RadioButton _mail, _calendar;
-    private readonly UIElement _mailIcon;
     private readonly Border _badge;
-    private readonly TextBlock _unread = Words("", "Accent", 12, true);
+    private readonly TextBlock _unread = Words("", "OnAccent", 10, true);
     private string _count = "";
 
     public TitleSwitch(Window owner, Action<bool> calendarAsked) : base(owner, "Mail and Calendar")
     {
         HideName(new WindowInteropHelper(owner).Handle);
         (_unread.HorizontalAlignment, _unread.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
-        _badge = new Border { Height = 18, MinWidth = 20, CornerRadius = new CornerRadius(9), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(5, 0, 0, 0), Child = _unread, Visibility = Visibility.Collapsed }.Colored(Border.BackgroundProperty, "AccentBack");
-        _mail = Half("Mail", "Ctrl+1", _badge);
-        _calendar = Half("Calendar", "Ctrl+2");
-        _mailIcon = ((StackPanel)_mail.Content).Children[0];
-        Grid.SetColumn(_calendar, 1);
+        _badge = new Border { Height = 13, MinWidth = 13, CornerRadius = new CornerRadius(6.5), Padding = new Thickness(3, 0, 3, 0), Margin = new Thickness(20, 1, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = _unread, Visibility = Visibility.Collapsed, IsHitTestVisible = false }.Colored(Border.BackgroundProperty, "Accent");
+        (_mail, _calendar) = (Side("Mail", "Ctrl+1"), Side("Calendar", "Ctrl+2"));
         _mail.IsChecked = true;
         _mail.Checked += (_, _) => calendarAsked(false);
         _calendar.Checked += (_, _) => calendarAsked(true);
-        var halves = new Grid { ColumnDefinitions = { new() { Width = new GridLength(47, GridUnitType.Star) }, new() { Width = new GridLength(53, GridUnitType.Star) } }, Children = { _mail, _calendar } };
-        (SizeToContent, Height) = (SizeToContent.Manual, 28);
-        Content = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(1), Child = halves }.Colored(Border.BackgroundProperty, "Surface").Colored(Border.BorderBrushProperty, "Line");
+        Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), Children = { new Grid { Children = { _mail, _badge } }, _calendar } };
         Begin();
 
-        static RadioButton Half(string name, string key, UIElement? more = null)
-        {
-            var icon = Sign(name, 16);
-            icon.Margin = new Thickness(0, 0, 5, 0);
-            // With less room at the sides than other choices have, for the narrowest sidebar.
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-9, 0, -9, 0), Children = { icon, new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center } } };
-            if (more != null) line.Children.Add(more);
-            var half = new RadioButton { Content = line, ToolTip = $"{name} ({key})", GroupName = "Sides", Focusable = false, Style = (Style)Application.Current.FindResource("Segment"), Height = 24 }.Named(name);
-            half.Checked += (_, _) => icon.SetResourceReference(ACMail.App.Icon.ForegroundProperty, "Accent");
-            half.Unchecked += (_, _) => icon.ClearValue(ACMail.App.Icon.ForegroundProperty);
-            return half;
-        }
+        static RadioButton Side(string name, string key) =>
+            new RadioButton { Content = Sign(name), ToolTip = $"{name} ({key})", GroupName = "Sides", Width = 38, Focusable = false, Style = (Style)Application.Current.FindResource("TitleBarChoice") }.Named(name);
     }
 
     public bool IsCalendar { set { (value ? _calendar : _mail).IsChecked = true; ShowUnread(); } }
@@ -57,17 +40,13 @@ internal sealed class TitleSwitch : TitlePart
 
     private void ShowUnread()
     {
-        _unread.Text = _count;
-        // In the narrowest sidebar a longer number takes the place of the icon.
-        _mailIcon.Visibility = Width + 2 * Edge < RoomForAll && _count.Length > 1 && _calendar.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
-        _badge.Visibility = _count != "" && _calendar.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(_mail, _badge.Visibility == Visibility.Visible ? $"Mail, {_count} unread" : "Mail");
+        var seen = _count != "" && _calendar.IsChecked == true;
+        _unread.Text = _count.Length > 2 ? "99+" : _count;
+        _badge.Visibility = seen ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(_mail, seen ? $"Mail, {_count} unread" : "Mail");
     }
 
-    /// <summary>As wide as the sidebar under it.</summary>
-    public double SideWidth { set { Width = value - 2 * Edge; ShowUnread(); } }
-
-    protected override int PlaceAt(int inside, int buttons, int width, double scale) => inside + (int)(Edge * scale);
+    protected override int PlaceAt(int inside, int buttons, int width) => inside;
 
     /// <summary>Has Windows leave out the name and the icon. The taskbar goes on showing them.</summary>
     private static void HideName(nint window)

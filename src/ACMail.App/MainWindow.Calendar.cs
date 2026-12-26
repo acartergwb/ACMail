@@ -10,8 +10,6 @@ namespace ACMail.App;
 public partial class MainWindow
 {
     public static readonly RoutedCommand ShowMailSide = new(), ShowCalendarSide = new();
-    /// <summary>How wide the switch is where there is no sidebar to go by.</summary>
-    private const double SwitchWithoutSide = 212;
 
     private TitleSwitch? _switch;
     private bool _inCalendar;
@@ -25,7 +23,7 @@ public partial class MainWindow
         Calendar.NewAsked += NewEvent;
         Calendar.EditAsked += o => AskEvent(o, o.Start.Date);
         Calendar.DeleteAsked += o => _ = DeleteEventAsync(o);
-        SourceInitialized += (_, _) => { _switch = new TitleSwitch(this, ShowSide); Arrange(); };
+        SourceInitialized += (_, _) => _switch = new TitleSwitch(this, ShowSide);
     }
 
     private void OnMailSide(object sender, ExecutedRoutedEventArgs e) => ShowSide(false);
@@ -51,7 +49,6 @@ public partial class MainWindow
     /// <summary>Fits the calendar to the window, after the mail has been.</summary>
     private void ArrangeCalendar()
     {
-        if (_switch != null) _switch.SideWidth = _hasMenu ? SwitchWithoutSide : _side;
         if (_update != null) _update.IsBrief = _hasMenu;
         Calendar.IsThin = _hasMenu;
         Calendar.Visibility = When(_inCalendar);

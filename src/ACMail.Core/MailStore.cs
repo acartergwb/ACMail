@@ -47,7 +47,7 @@ public sealed class MailStore
         _connection = new SqliteConnectionStringBuilder { DataSource = file, Password = "raw:" + Convert.ToHexString(key) }.ToString();
         using var c = Open();
         if (Convert.ToInt32(Command(c, "PRAGMA user_version").ExecuteScalar()) != Version)
-            Run(c, "DROP TABLE IF EXISTS message; DROP TABLE IF EXISTS message_words; DROP TABLE IF EXISTS place; DROP TABLE IF EXISTS fact; DROP TABLE IF EXISTS person; DROP TABLE IF EXISTS colleague;");
+            Run(c, "DROP TABLE IF EXISTS message; DROP TABLE IF EXISTS message_words; DROP TABLE IF EXISTS place; DROP TABLE IF EXISTS fact; DROP TABLE IF EXISTS person; DROP TABLE IF EXISTS colleague; DROP TABLE IF EXISTS event;");
         Run(c, $"""
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS message (
@@ -72,6 +72,8 @@ public sealed class MailStore
             CREATE TABLE IF NOT EXISTS to_move (unid TEXT PRIMARY KEY, folder TEXT NOT NULL, mark_read INTEGER NOT NULL) WITHOUT ROWID;
             -- How much is unread in the person's own folders, which are never listed here in full.
             CREATE TABLE IF NOT EXISTS unread_in (folder TEXT PRIMARY KEY, count INTEGER NOT NULL);
+            -- The calendar. "starts" is the first time of an event that repeats.
+            CREATE TABLE IF NOT EXISTS event (unid TEXT PRIMARY KEY, stamp TEXT NOT NULL, starts INTEGER NOT NULL, event TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS fact (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             PRAGMA user_version = {Version};
             DELETE FROM place WHERE folder = '{Folder.Trash.Id}';
@@ -145,7 +147,7 @@ public sealed class MailStore
     });
 
     /// <summary>Drops the copy of what is on Domino, to be filled again. Unsent work stays.</summary>
-    public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
+    public void StartOver() => Write(c => Run(c, "DELETE FROM message; DELETE FROM message_words; DELETE FROM place; DELETE FROM event; DELETE FROM fact WHERE name = $asked", ("$asked", SyncEngine.DirectoryAsked)));
 
     public void SetUnread(IReadOnlyList<string> unids, bool unread) => Each(unids, """
         UPDATE unread_in SET count = max(0, count + CASE $on WHEN 1 THEN 1 ELSE -1 END) WHERE folder IN (SELECT folder FROM place WHERE id = (SELECT id FROM message WHERE unid = $unid AND unread <> $on));
@@ -423,6 +425,32 @@ public sealed class MailStore
     });
 
     public void RemoveDraft(long id) => Write(c => Run(c, "DELETE FROM draft WHERE id = $id", ("$id", id)));
+
+    // ---- the calendar
+
+    public IReadOnlyList<CalendarEvent> Events() => Read(c =>
+    {
+        using var command = Command(c, "SELECT event FROM event");
+        using var r = command.ExecuteReader();
+        var found = new List<CalendarEvent>();
+        while (r.Read()) found.Add(JsonSerializer.Deserialize<CalendarEvent>(r.GetString(0))!);
+        return found;
+    });
+
+    /// <summary>What is known of each event here: how it looked in Domino's list, and when it starts.</summary>
+    public IReadOnlyDictionary<string, (string Stamp, DateTimeOffset Starts)> EventStamps() => Read(c =>
+    {
+        using var command = Command(c, "SELECT unid, stamp, starts FROM event");
+        using var r = command.ExecuteReader();
+        var found = new Dictionary<string, (string, DateTimeOffset)>();
+        while (r.Read()) found[r.GetString(0)] = (r.GetString(1), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2)));
+        return found;
+    });
+
+    public void SaveEvent(CalendarEvent e, string stamp) => Write(c => Run(c, "INSERT OR REPLACE INTO event VALUES ($unid, $stamp, $starts, $event)",
+        ("$unid", e.Unid), ("$stamp", stamp), ("$starts", e.Times[0].Start.ToUnixTimeMilliseconds()), ("$event", JsonSerializer.Serialize(e))));
+
+    public void RemoveEvents(IReadOnlyList<string> unids) => Each(unids, "DELETE FROM event WHERE unid = $unid");
 
     public void BodyFailed(string unid) => Write(c => Run(c, "UPDATE message SET failures = failures + 1 WHERE unid = $unid", ("$unid", unid)));
 

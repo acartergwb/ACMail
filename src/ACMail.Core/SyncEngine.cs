@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 
@@ -41,6 +42,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     public event Action<SyncStatus>? StatusChanged;
     public event Action? MailChanged;
+    public event Action? CalendarChanged;
     /// <summary>All the mail asked for is in the folder: the messages, and which of them were marked read on the way.</summary>
     public event Action<Folder, IReadOnlyList<string>, IReadOnlyList<string>>? Moved;
     /// <summary>Unread mail that wasn't there at the last check.</summary>
@@ -99,10 +101,121 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         }
     }
 
+    // ---- the calendar
+
+    private const int EventsAtOnce = 60;
+    private static readonly TimeSpan CalendarEvery = TimeSpan.FromMinutes(10), JustPast = TimeSpan.FromDays(31), Soon = TimeSpan.FromDays(183), WholeWay = TimeSpan.FromDays(365 * 20), Edge = TimeSpan.FromDays(2);
+    /// <summary>A change can take some minutes to show in Domino's own list. Until then, what is here counts.</summary>
+    private static readonly TimeSpan ListLags = TimeSpan.FromMinutes(10);
+
+    private DateTime _lastCalendar = DateTime.MinValue, _lastWholeCalendar = DateTime.MinValue;
+    private bool _moreEvents;
+    /// <summary>Domino doesn't give out this person's calendar.</summary>
+    public bool CalendarRefused { get; private set; }
+    /// <summary>The whole calendar has been read since ACMail started.</summary>
+    public bool CalendarRead { get; private set; }
+    private int _eventsRead;
+    private readonly Queue<ListedEvent> _toRead = [];
+    private readonly ConcurrentDictionary<string, DateTime> _ownEvents = [];
+
+    private bool IsOwnChange(string unid) => _ownEvents.TryGetValue(unid, out var at) && DateTime.UtcNow - at < ListLags;
+
+    /// <summary>
+    /// Every 10 minutes, asks what is on the calendar from last month to half a year ahead, and once an hour for all of it.
+    /// Domino's list doesn't have the right times, so each event that is new or changed is read on its own.
+    /// True when there are more to read.
+    /// </summary>
+    private async Task<bool> FetchCalendarAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow - _lastCalendar > CalendarEvery)
+        {
+            var (whole, now) = (DateTime.UtcNow - _lastWholeCalendar > CompareEvery, DateTimeOffset.UtcNow);
+            // Set first, so that a server without a calendar isn't asked again at every check for mail.
+            _lastCalendar = DateTime.UtcNow;
+            var (from, to) = whole ? (now - WholeWay, now + WholeWay) : (now - JustPast, now + Soon);
+            var listed = await domino.CalendarAsync(from, to, ct);
+            if (whole) _lastWholeCalendar = DateTime.UtcNow;
+            var here = store.EventStamps();
+            var there = listed.Select(e => e.Unid).ToHashSet();
+            var gone = here.Where(e => !there.Contains(e.Key) && !IsOwnChange(e.Key) && (whole || (e.Value.Starts > from + Edge && e.Value.Starts < to - Edge))).Select(e => e.Key).ToList();
+            store.RemoveEvents(gone);
+            _toRead.Clear();
+            // In case a change doesn't show in the list, what is on now is read again once an hour.
+            foreach (var e in listed.Where(e => !here.TryGetValue(e.Unid, out var known) || known.Stamp != e.Stamp || (whole && known.Starts > now - JustPast && known.Starts < now + Soon))) _toRead.Enqueue(e);
+            if (gone.Count > 0) CalendarChanged?.Invoke();
+        }
+        if (_toRead.Count == 0) { TellCalendar(true); return false; }
+
+        Report(SyncState.Working, "Syncing...");
+        var batch = new List<ListedEvent>();
+        while (batch.Count < EventsAtOnce && _toRead.TryDequeue(out var next)) batch.Add(next);
+        await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (e, token) =>
+        {
+            try
+            {
+                var read = await domino.EventAsync(e, token);
+                // Asked last, since the person may have changed it while it was on its way.
+                if (IsOwnChange(e.Unid)) return;
+                if (read != null) store.SaveEvent(read, e.Stamp); else store.RemoveEvents([e.Unid]);
+                Interlocked.Increment(ref _eventsRead);
+            }
+            catch (DominoException problem) when (problem.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"event not read: {problem.Problem}"); }
+        });
+        CalendarChanged?.Invoke();
+        if (_toRead.Count > 0) return true;
+        log($"calendar: {_eventsRead} events read");
+        _eventsRead = 0;
+        TellCalendar(true);
+        return false;
+    }
+
+    private void TellCalendar(bool read)
+    {
+        if (CalendarRefused == !read && CalendarRead == (CalendarRead || read)) return;
+        (CalendarRefused, CalendarRead) = (!read, CalendarRead || read);
+        CalendarChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Saves an event of the person's own, and reads it back. Returns what Domino now has, which is what counts:
+    /// a server that gets a time wrong gives no error.
+    /// </summary>
+    public async Task<CalendarEvent> SaveEventAsync(CalendarEvent? old, EventDraft draft, CancellationToken ct)
+    {
+        if (old is { CanEdit: false }) throw new InvalidOperationException("This event can't be changed here.");
+        if (old != null) _ownEvents[old.Unid] = DateTime.UtcNow;
+        string unid;
+        try { unid = await domino.SaveEventAsync(old?.Unid, draft, ct); }
+        catch (DominoException e) when (old == null && e.MayBeDone)
+        {
+            // Trying again could make a second one.
+            _lastCalendar = DateTime.MinValue;
+            throw new DominoException(e.Problem, "Domino didn't answer, so this may have been saved. Check your calendar before you try again.") { MayBeDone = true };
+        }
+        _ownEvents[unid] = DateTime.UtcNow;
+        var saved = new CalendarEvent(unid, EventKind.Appointment, draft.Title, [new(draft.Start, draft.End)], draft.Place, draft.Notes, draft.Private, []);
+        try { saved = await domino.EventAsync(new(unid, "", draft.Private, []), ct) ?? saved; }
+        // It is saved, so this must not look like a failure and be tried again.
+        catch (DominoException e) { log($"event not read back: {e.Problem}"); }
+        store.SaveEvent(saved, "");
+        CalendarChanged?.Invoke();
+        return saved;
+    }
+
+    public async Task DeleteEventAsync(CalendarEvent e, CancellationToken ct)
+    {
+        if (!e.CanDelete) throw new InvalidOperationException("This event can't be deleted here.");
+        _ownEvents[e.Unid] = DateTime.UtcNow;
+        try { await domino.DeleteEventAsync(e.Unid, ct); }
+        catch { _ownEvents.TryRemove(e.Unid, out _); throw; }
+        store.RemoveEvents([e.Unid]);
+        CalendarChanged?.Invoke();
+    }
+
     /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
     public void Refresh()
     {
-        _lastCompare = _lastFolders = DateTime.MinValue;
+        _lastCompare = _lastFolders = _lastCalendar = _lastWholeCalendar = DateTime.MinValue;
         Report(SyncState.Working, "Syncing...");
         if (_askedFor.CurrentCount == 0) _askedFor.Release();
     }
@@ -115,7 +228,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             try
             {
                 await SyncOnceAsync(ct);
-                if (_moreToMove) continue;
+                if (_moreToMove || _moreEvents) continue;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (DominoException e)
@@ -170,6 +283,11 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         // Part of a big move at a time, with a look for new mail in between.
         _moreToMove = await MoveSomeAsync(ct);
         if (_moreToMove) return;
+
+        // The same goes for the first copy of a long calendar.
+        try { _moreEvents = await FetchCalendarAsync(ct); }
+        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { _moreEvents = false; log($"calendar refused: {e.Problem}"); TellCalendar(false); }
+        if (_moreEvents) return;
 
         var safe = await CheckDownloadingKeepsUnreadAsync(newest, ct);
         await DownloadBodiesAsync(safe, ct);

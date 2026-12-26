@@ -1,7 +1,7 @@
 # ACMail design
 
 Goals, in order: fast, updates itself, easy to read and write mail in.
-The first version is mail only. No calendar.
+It started as mail only. The calendar came later, and does what the REST API does well.
 
 ## How it works for the person
 
@@ -144,6 +144,39 @@ Problems seen in some versions of the API, to design around:
 - `replyTo` does nothing. Set `In-Reply-To` and `References` in the MIME.
 - Put recipients in the draft's `to`, `copyto` and `bccto` lists, never in `POST /mime`.
 - The signature in Notes cannot be read. ACMail keeps its own.
+
+## Calendar
+
+Mail and Calendar are two sides of one window, with a switch between them in the title bar, as
+wide as the sidebar. Windows draws the title bar, so the switch is a small window kept in place
+over it, and Windows is told not to draw the app's name and icon there. A message being written
+stays as it is while the calendar is on show.
+
+- Day, week, month and list. The week is Monday to Friday, and a day of the weekend joins it when
+  something is on it. Search takes the list's place, with what is coming up first.
+- Events of the person's own can be made, changed and deleted. Meetings with guests, events that
+  repeat, all-day events and those that go past midnight can only be read: the API can't say all
+  that Notes knows about them, so saving one could lose something, or leave guests untold.
+- Nothing is sent to anyone. Every write says `send=false`.
+
+What the API does that shaped this:
+
+- The list of events can come with the time of the request in place of the time of the event, so
+  the list only says which events there are. The times come from each event, read on its own when
+  it is new or changed, 60 at a time with a look for mail in between.
+- Times are always sent in UTC. Some versions of the REST API save other time zones an hour or
+  more off without an error, so each event is read back after it is saved, and the person is told
+  when the time differs.
+- A new event can take some minutes to show in the list. For 10 minutes, what was changed here
+  counts over what the list says.
+- A new event that Domino never answered for may have been saved. ACMail says so instead of
+  "Not saved", since trying again could make a second one.
+
+Last month to half a year ahead is checked every 10 minutes, and the whole calendar once an hour.
+It is kept in the same encrypted file as the mail.
+
+Finding a free room, seeing other people's calendars and answering invitations need changes on
+the server, so they are left out.
 
 ## Writing
 

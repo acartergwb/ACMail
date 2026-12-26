@@ -50,6 +50,15 @@
     <Geometry x:Key="IconReplyAll">M12 6l-5.5 5.5L12 17M7 11.5h7.5a6 6 0 0 1 6 6v1M7.5 6L2 11.5L7.5 17</Geometry>
     <Geometry x:Key="IconForward">M14.5 6L20 11.5L14.5 17M19.5 11.5H10a6 6 0 0 0-6 6v1</Geometry>
     <Geometry x:Key="IconSettings">M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9M15.2 5.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6M8.8 14.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6</Geometry>
+    <Geometry x:Key="IconMail">M3.5 6.5h17v11h-17zM4 7l8 6.2L20 7</Geometry>
+    <Geometry x:Key="IconCalendar">M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4</Geometry>
+    <Geometry x:Key="IconLeft">M14.5 6l-6 6l6 6</Geometry>
+    <Geometry x:Key="IconRight">M9.5 6l6 6l-6 6</Geometry>
+    <Geometry x:Key="IconClock">M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 1.8</Geometry>
+    <Geometry x:Key="IconPlace">M6 20V4.5h12V20M3.5 20h17M14.5 12v.5</Geometry>
+    <Geometry x:Key="IconPeople">M9 5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7M2.5 19.5a6.5 6.5 0 0 1 13 0M16 5.5a3.2 3.2 0 0 1 0 6.2M18 14.5a6 6 0 0 1 3.5 5</Geometry>
+    <Geometry x:Key="IconLock">M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3</Geometry>
+    <Geometry x:Key="IconText">M5 7h14M5 12h14M5 17h9</Geometry>
     <Style x:Key="Quiet" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource Second}"/>
       <Setter Property="FontSize" Value="13"/>
@@ -160,13 +169,14 @@
     </Style>
     <!-- One choice in a row of them. -->
     <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Height" Value="28"/>
       <Setter Property="Foreground" Value="{DynamicResource Second}"/>
       <Setter Property="FontSize" Value="13"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Back" Height="28" CornerRadius="5" Padding="10,0" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            <Border x:Name="Back" CornerRadius="5" Padding="10,0" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
               <Trigger Property="IsChecked" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
@@ -194,6 +204,44 @@
                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- An event on the calendar. -->
+    <Style x:Key="EventBlock" TargetType="Button">
+      <Setter Property="Background" Value="{DynamicResource AccentBack}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" ClipToBounds="True"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- The number of a day, in a round mark for today. -->
+    <Style x:Key="DayCell" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Height" Value="25"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Uid" Value="today"><Setter TargetName="Back" Property="CornerRadius" Value="12"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Second}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>

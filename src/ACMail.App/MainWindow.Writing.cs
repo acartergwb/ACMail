@@ -35,11 +35,12 @@ public partial class MainWindow
 
     // ---- starting
 
-    private void OnNew(object sender, ExecutedRoutedEventArgs e) => NewMessage();
+    private void OnNew(object sender, ExecutedRoutedEventArgs e) { if (_inCalendar) NewEvent(Calendar.Day); else NewMessage(); }
 
     public async void NewMessage()
     {
         CloseMenu();
+        ShowSide(false);
         await CloseComposeAsync();
         StartCompose(OutgoingMail.New(_data.Signature), false);
     }
@@ -91,7 +92,7 @@ public partial class MainWindow
             {
                 var draft = OutgoingMail.FromDraft(message.Subject, content, files);
                 StartCompose(draft, false, 0, message.Unid);
-                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("Notes saved these by name only, so add them again: " + lost);
+                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("These were saved by name only, without an address, so add them again: " + lost);
             }
         }
         catch (OperationCanceledException) { }
@@ -298,7 +299,7 @@ public partial class MainWindow
                     "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 (_closingDown, App.Quitting, App.AfterUpdate) = (false, false, AfterUpdate.StayClosed);
-                if (_update != null) _update.IsEnabled = true;
+                UpdateButton.IsEnabled = true;
                 return;
             }
         }

@@ -8,7 +8,7 @@ public class PreferencesTests
     [Fact]
     public void Choices_survive_being_saved()
     {
-        var chosen = new Preferences { Theme = Theme.Dark, KeepRunning = false, UndoSeconds = 0, CheckSeconds = 300, ReadWhen = ReadWhen.WhenIChoose };
+        var chosen = new Preferences { Theme = Theme.Dark, KeepRunning = false, UndoSeconds = 0, CheckSeconds = 300, ReadWhen = ReadWhen.WhenIChoose, ReminderMinutes = 0, CalendarOpensOn = CalendarLook.List, WeekStartsSunday = true, AlwaysWeekends = true, DayStartsAt = 9, ShowUnanswered = false };
         Assert.Equal(chosen, Preferences.Parse(chosen.ToJson()));
     }
 
@@ -17,7 +17,7 @@ public class PreferencesTests
     [InlineData("not json")]
     [InlineData("null")]
     [InlineData("{\"Theme\":\"Purple\"}")]
-    [InlineData("{\"CheckSeconds\":0,\"UndoSeconds\":-1,\"TriedUpdate\":null}")]
+    [InlineData("{\"CheckSeconds\":0,\"UndoSeconds\":-1,\"TriedUpdate\":null,\"ReminderMinutes\":-5,\"DayStartsAt\":99}")]
     public void A_damaged_file_gives_the_usual_settings(string json) => Assert.Equal(new Preferences(), Preferences.Parse(json));
 
     [Fact]

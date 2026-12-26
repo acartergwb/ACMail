@@ -1,7 +1,7 @@
 # ACMail design
 
 Goals, in order: fast, updates itself, easy to read and write mail in.
-The first version is mail only. No calendar.
+It started as mail only. The calendar came later, and does what the REST API does well.
 
 ## How it works for the person
 
@@ -144,6 +144,75 @@ Problems seen in some versions of the API, to design around:
 - `replyTo` does nothing. Set `In-Reply-To` and `References` in the MIME.
 - Put recipients in the draft's `to`, `copyto` and `bccto` lists, never in `POST /mime`.
 - The signature in Notes cannot be read. ACMail keeps its own.
+
+## Calendar
+
+Mail and Calendar are two sides of one window, with a switch between them in the corner of the
+title bar: two icons, where the side on show is green. Each has a count that is there whichever
+side is on show: unread mail in the inbox, and events left today, without those that take all day. A message being written stays as it is
+while the calendar is on show.
+
+The window draws its own title bar. The one Windows draws takes no controls, and gets lower when
+the window fills the screen. Small windows laid over it were tried first: they crossed the border
+and lagged behind when the window was maximized. Windows 11's choice of layouts still shows on
+Maximize, because the window says that the pointer is over it.
+
+- Day, week, month and list. The week is Monday to Friday, and a day of the weekend joins it when
+  something is on it. Search takes the list's place, with what is coming up first.
+- Events of the person's own can be made, changed and deleted. Meetings with guests, events that
+  repeat, all-day events and those that go past midnight can only be read: the API can't say all
+  that Notes knows about them, so saving one could lose something, or leave guests untold.
+- Making or changing an event tells nobody. Every write says `send=false`.
+
+What the API does that shaped this:
+
+- The list of events can come with the time of the request in place of the time of the event, so
+  the list only says which events there are. The times come from each event, read on its own when
+  it is new or changed, 60 at a time with a look for mail in between.
+- Times are always sent in UTC. Some versions of the REST API save other time zones an hour or
+  more off without an error, so each event is read back after it is saved, and the person is told
+  when the time differs.
+- A new event can take some minutes to show in the list. For 10 minutes, what was changed here
+  counts over what the list says.
+- A new event that Domino never answered for may have been saved. ACMail says so instead of
+  "Not saved", since trying again could make a second one.
+
+Domino's list leaves out invitations nobody has answered yet, and can leave out events that
+repeat. Notes shows those because it goes by the documents: whatever has a `CalendarDateTime` is on
+the calendar. So the documents of the last half year are searched too:
+
+- An invitation (`NoticeType` I) shows with a dashed line until it is answered. Its id becomes the
+  id of the event once it is.
+- A meeting that was moved (U) or called off (C) has a document of its own, about the first one by
+  `ApptUNID`. The newest counts. For a series it is about one time of it, by `RepeatInstanceDates`.
+- When the search is refused, the calendar works without these.
+
+Last month to half a year ahead is asked for with every check for mail, and the whole calendar once
+an hour. The search is more work for Domino. It runs when the inbox or the list changed, while the
+calendar is on show, and otherwise every 5 minutes. What Domino says is not there goes from here as
+well, instead of showing an error. An invitation in the trash can still be found by a search, so
+the trash is looked at too.
+
+It is kept in the same encrypted file as the mail.
+
+An invitation is answered with `calendarresponse`, and Domino tells the organizer. The same call
+changes an answer given before. The document is read again after that, since only that shows
+whether the answer was kept: its `NoticeType` becomes A for accepted. An answer that may have been
+sent is never sent again by itself. A new time for a meeting is answered by the id of its own
+document, so that it can't be taken for an answer to the whole series. Answering a series is one
+answer for all of its dates.
+
+Only the organizer is told who hasn't answered, so guests see no "No reply yet" beside each other.
+
+The app never sends anyone to Notes. What it can't do yet, it says so.
+
+A reminder comes some minutes before an event, once for each time of it, and again if it is moved.
+It is a Windows notification from ACMail itself, so it needs ACMail to be running. Unlike new mail
+it also comes while ACMail is the window in use. Opening it shows the event. Events that take all
+day and invitations without an answer have none.
+
+Finding a free room and seeing other people's calendars need changes on the server, and inviting
+people hasn't been tried, so these are left out.
 
 ## Writing
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -11,6 +12,10 @@ public enum DominoProblem { Unreachable, NotTrusted, NotDomino, WrongPassword, R
 public sealed class DominoException(DominoProblem problem, string message) : Exception(message)
 {
     public DominoProblem Problem { get; } = problem;
+    /// <summary>The request may have reached Domino, so what it asked for may be done.</summary>
+    public bool MayBeDone { get; init; }
+    /// <summary>What was asked for isn't on Domino, or not any more.</summary>
+    public bool IsGone { get; init; }
 }
 
 /// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
@@ -206,6 +211,93 @@ public sealed class DominoClient : IDisposable
         return draft;
     }
 
+    // ---- the calendar
+
+    private const string Calendar = Pim + "calendar/default";
+
+    /// <summary>What is on the person's calendar between two moments, without the times.</summary>
+    public async Task<IReadOnlyList<ListedEvent>> CalendarAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
+    {
+        if (Parse(await SendAsync(HttpMethod.Get, $"{Calendar}?startdate={Moment(from)}&enddate={Moment(to)}", "application/json", ct, limit: ForMany)) is not JsonArray entries)
+            throw new DominoException(DominoProblem.NotDomino, "Domino sent a calendar ACMail can't read.");
+        return entries.OfType<JsonObject>().Select(EventParser.Listed).OfType<ListedEvent>().DistinctBy(e => e.Unid).ToList();
+    }
+
+    /// <summary>
+    /// The documents behind the calendar that have a time from a moment on, without their text: events, invitations,
+    /// and notes that a meeting was moved or called off. Domino's list of events has only some of these.
+    /// </summary>
+    public async Task<IReadOnlyList<JsonObject>> CalendarDocumentsAsync(DateTimeOffset from, CancellationToken ct = default)
+    {
+        const int atOnce = 100, most = 2000;
+        var since = $"@dt('{Moment(from)}')";
+        var found = new List<JsonObject>();
+        foreach (var query in new[] { $"Form = 'Notice' and (CalendarDateTime >= {since} or StartDateTime >= {since})", $"Form = 'Appointment' and CalendarDateTime >= {since}" })
+            for (var skip = 0; skip < most; skip += atOnce)
+            {
+                var body = new JsonObject { ["type"] = "DQL", ["query"] = query, ["count"] = atOnce, ["skip"] = skip };
+                if (Parse(await SendAsync(HttpMethod.Post, Pim + "search", "application/json", ct, () => JsonBody(body), ForMany))?["result"] is not JsonArray part)
+                    throw new DominoException(DominoProblem.NotDomino, "Domino sent search results ACMail can't read.");
+                found.AddRange(part.OfType<JsonObject>());
+                if (part.Count < atOnce) break;
+            }
+        return found;
+    }
+
+    private static string Moment(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+
+    /// <summary>One event with its times. Null when it has none.</summary>
+    public async Task<CalendarEvent?> EventAsync(ListedEvent listed, CancellationToken ct = default) =>
+        await JsonAsync($"{Pim}rawitem/{listed.Unid}", ct) is JsonObject document ? EventParser.FromDocument(listed with { Unanswered = listed.Unanswered && EventParser.IsWaiting(document) }, document)
+        : throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
+
+    /// <summary>Makes an event on the person's own calendar, or changes one. Nobody is told. Returns its id.</summary>
+    public async Task<string> SaveEventAsync(string? unid, EventDraft draft, CancellationToken ct = default)
+    {
+        if (unid != null && !IsUnid(unid)) throw new ArgumentException("Not an event id.", nameof(unid));
+        var json = new JsonObject
+        {
+            ["title"] = draft.Title, ["description"] = draft.Notes,
+            // Always in UTC. Some versions of the REST API read other time zones wrong, without an error.
+            ["start"] = draft.Start.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture), ["timeZone"] = "UTC",
+            ["duration"] = $"PT{(int)(draft.End - draft.Start).TotalMinutes}M", ["privacy"] = draft.Private ? "private" : "public",
+            ["locations"] = draft.Place == "" ? new JsonObject() : new JsonObject { [Guid.NewGuid().ToString()] = new JsonObject { ["name"] = draft.Place } }
+        };
+        var reply = Parse(await SendAsync(unid == null ? HttpMethod.Post : HttpMethod.Put, unid == null ? $"{Calendar}?send=false" : $"{Calendar}/{unid}?send=false", "application/json", ct, () => JsonBody(json)));
+        if (unid != null) return unid;
+        var made = Text(reply?["unid"]);
+        return IsUnid(made) ? made.ToUpperInvariant() : throw new DominoException(DominoProblem.NotDomino, "Domino did not say whether the event was saved. Check your calendar before you try again.");
+    }
+
+    /// <summary>Whether an event is still on the calendar. A deleted one can still be read as a document for a while.</summary>
+    public async Task<bool> HasEventAsync(string unid, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not an event id.", nameof(unid));
+        try { await SendAsync(HttpMethod.Get, $"{Calendar}/{unid}", "application/json", ct); return true; }
+        catch (DominoException e) when (e.IsGone) { return false; }
+    }
+
+    /// <summary>Answers an invitation. Domino tells the organizer.</summary>
+    /// <param name="answer">"accepted", "tentative" or "declined".</param>
+    public Task AnswerAsync(string unid, string answer, CancellationToken ct = default) =>
+        !IsUnid(unid) || answer is not ("accepted" or "tentative" or "declined") ? throw new ArgumentException("Not an answer to an invitation.")
+        : SendAsync(HttpMethod.Post, $"{Pim}calendarresponse/default/{unid}", "application/json", ct, () => JsonBody(new JsonObject { ["participantAction"] = answer }));
+
+    /// <summary>What has become of an invitation: whether it has an answer, and the event if it is on the calendar. Null when it is gone.</summary>
+    public async Task<(bool Answered, string Code, CalendarEvent? Event)?> InvitationAsync(CalendarEvent invitation, CancellationToken ct = default)
+    {
+        try
+        {
+            if (await JsonAsync($"{Pim}rawitem/{invitation.Unid}", ct) is not JsonObject document) throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
+            var waits = EventParser.IsWaiting(document);
+            return (!waits, Text(document["NoticeType"]), EventParser.IsDeclined(document) ? null : EventParser.FromDocument(new(invitation.Unid, "", invitation.Private, invitation.Guests, waits), document));
+        }
+        catch (DominoException e) when (e.Problem == DominoProblem.Refused) { return null; }
+    }
+
+    public Task DeleteEventAsync(string unid, CancellationToken ct = default) =>
+        IsUnid(unid) ? SendAsync(HttpMethod.Delete, $"{Calendar}/{unid}", "application/json", ct) : throw new ArgumentException("Not an event id.", nameof(unid));
+
     public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
     {
         if (!IsUnid(unid) || name is "." or "..") throw new ArgumentException("Not an attachment.");
@@ -250,7 +342,7 @@ public sealed class DominoClient : IDisposable
             var (status, body) = await ExchangeAsync(request, limit ?? Usual, ct);
             if (status == HttpStatusCode.Unauthorized && !again) { token = await TokenAsync(token, ct); continue; }
             if ((int)status is >= 200 and < 300) return body;
-            throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).");
+            throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).") { IsGone = status == HttpStatusCode.NotFound };
         }
     }
 
@@ -296,7 +388,8 @@ public sealed class DominoClient : IDisposable
         }
         catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.");
+            throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.")
+                { MayBeDone = e is not HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError } };
         }
     }
 

@@ -42,6 +42,27 @@ internal sealed class FakeDomino : HttpMessageHandler
     public int SignIns, MessageReads, Lists;
     public bool ReadingMarksRead;
     public HashSet<string> Broken = [];
+
+    public sealed class Entry(int number)
+    {
+        public string Unid = (0xE0000 + number).ToString("X32");
+        public string Title = $"Event {number}", Place = "", Notes = "", Kind = "0", Updated = "1", Privacy = "public";
+        public DateTimeOffset Start = DateTime.UtcNow.Date.AddDays(1).AddHours(15), End = DateTime.UtcNow.Date.AddDays(1).AddHours(16);
+        public JsonObject People = [];
+    }
+
+    public List<Entry> Calendar = [];
+    /// <summary>How many events were read on their own, and what was asked of the calendar's list.</summary>
+    public int EventReads;
+    public List<string> CalendarLists = [];
+    public List<JsonObject> SavedEvents = [];
+    /// <summary>Documents that only a search finds, by their ids.</summary>
+    public Dictionary<string, JsonObject> Notices = [];
+    public bool RefusesSearch, IgnoresAnswers;
+    public int Searches;
+    public List<(string Unid, string Answer)> Answers = [];
+    /// <summary>A new or changed event isn't in the list yet.</summary>
+    public bool ListLags, RefusesCalendar;
     public Func<HttpRequestMessage, HttpResponseMessage?> Before = _ => null;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -89,6 +110,43 @@ internal sealed class FakeDomino : HttpMessageHandler
             else if (request.RequestUri.Query != "?documentdeletion=NONE") return new(HttpStatusCode.BadRequest);
             else { LeftBehind = Projects.Count; ProjectsName = null; }
             return new(HttpStatusCode.OK);
+        }
+        if (path.StartsWith("/api/pim-v1/calendar/default")) return await CalendarAsync(request, path, ct);
+        if (path.StartsWith("/api/pim-v1/calendarresponse/default/"))
+        {
+            var id = path.Split('/')[^1];
+            if (!Notices.TryGetValue(id, out var asked)) return new(HttpStatusCode.NotFound);
+            var answer = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["participantAction"]!;
+            Answers.Add((id, answer));
+            if (IgnoresAnswers) return new(HttpStatusCode.OK);
+            (asked["NoticeType"], asked["RespActTaken"]) = (answer == "declined" ? "R" : answer == "tentative" ? "P" : "A", "1");
+            // The document of a new time is done with, and the meeting itself has it from then on.
+            if ((string?)asked["ApptUNID"] != id) { asked.Remove("CalendarDateTime"); return new(HttpStatusCode.OK); }
+            if (answer == "declined") asked.Remove("CalendarDateTime"); else asked["Form"] = "Appointment";
+            return new(HttpStatusCode.OK);
+        }
+        if (path == "/api/pim-v1/search")
+        {
+            Searches++;
+            if (RefusesSearch) return new(HttpStatusCode.Forbidden);
+            var asked = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+            var form = ((string)asked["query"]!).Contains("'Notice'") ? "Notice" : "Appointment";
+            var all = Notices.Where(n => (string?)n.Value["Form"] == form).Select(n => { var one = n.Value.DeepClone().AsObject(); one.Remove("Body"); one["@meta"] = new JsonObject { ["unid"] = n.Key, ["revision"] = "1" }; return (JsonNode)one; });
+            return Json(new JsonObject { ["count"] = Notices.Count, ["result"] = new JsonArray(all.Skip((int)asked["skip"]!).Take((int)asked["count"]!).ToArray()) });
+        }
+        if (path.StartsWith("/api/pim-v1/rawitem/") && Notices.TryGetValue(path.Split('/')[4], out var notice)) return Json(notice.DeepClone());
+        lock (Calendar)
+        {
+            // Mail is read at the same address.
+            if (path.StartsWith("/api/pim-v1/rawitem/") && Calendar.FirstOrDefault(e => e.Unid == path.Split('/')[4]) is { } e)
+            {
+                EventReads++;
+                return Broken.Contains(e.Unid) ? new(HttpStatusCode.NotFound) : Json(new JsonObject
+                {
+                    ["Subject"] = e.Title, ["CALENDARDATETIME"] = e.Start.ToString("yyyy-MM-ddTHH:mm:ssZ"), ["EndDateTime"] = e.End.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    ["AppointmentType"] = e.Kind, ["Location"] = e.Place, ["Body"] = e.Notes
+                });
+            }
         }
         if (request.Method == HttpMethod.Put)
         {
@@ -148,6 +206,40 @@ internal sealed class FakeDomino : HttpMessageHandler
         }
         await AfterList();
         return list;
+    }
+
+    private async Task<HttpResponseMessage> CalendarAsync(HttpRequestMessage request, string path, CancellationToken ct)
+    {
+        if (RefusesCalendar) return new(HttpStatusCode.Forbidden);
+        var body = request.Content == null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(ct))!.AsObject();
+        if (request.Method == HttpMethod.Get && path.Split('/').Length > 5) lock (Calendar) return new(Calendar.Any(e => e.Unid == path.Split('/')[5]) ? HttpStatusCode.OK : HttpStatusCode.NotFound) { Content = new StringContent("{}") };
+        lock (Calendar)
+        {
+            var one = path.Split('/').Length > 5 ? Calendar.FirstOrDefault(e => e.Unid == path.Split('/')[5]) : null;
+            if (request.Method == HttpMethod.Get)
+            {
+                var query = HttpUtility.ParseQueryString(request.RequestUri!.Query);
+                CalendarLists.Add(request.RequestUri.Query);
+                var (from, to) = (DateTimeOffset.Parse(query["startdate"]!), DateTimeOffset.Parse(query["enddate"]!));
+                // As some servers do, with the time of the request in place of the time of the event.
+                return Json(new JsonArray(ListLags ? [] : Calendar.Where(e => e.Start < to && e.End > from).Select(e => (JsonNode)new JsonObject
+                {
+                    ["uid"] = e.Unid, ["title"] = e.Title, ["start"] = DateTimeOffset.UtcNow.ToString("O"), ["duration"] = "PT0S", ["updated"] = e.Updated, ["privacy"] = e.Privacy, ["participants"] = e.People.DeepClone()
+                }).ToArray()));
+            }
+            if (request.RequestUri!.Query is not ("?send=false" or "")) return new(HttpStatusCode.BadRequest);
+            if (request.Method == HttpMethod.Delete) return new(one != null && Calendar.Remove(one) ? HttpStatusCode.OK : HttpStatusCode.NotFound);
+            if (request.Method == HttpMethod.Put && one == null) return new(HttpStatusCode.NotFound);
+            if (one == null) Calendar.Add(one = new(500 + Calendar.Count));
+            SavedEvents.Add(body!);
+            one.Title = ((string)body!["title"]!).Replace(",", "\\,");
+            one.Notes = (string)body["description"]!;
+            one.Place = body["locations"]!.AsObject().Select(l => (string?)l.Value!["name"]).FirstOrDefault() ?? "";
+            one.Privacy = (string)body["privacy"]!;
+            one.Start = DateTimeOffset.Parse((string)body["start"]! + "Z");
+            one.End = one.Start + System.Xml.XmlConvert.ToTimeSpan((string)body["duration"]!);
+            return Json(new JsonObject { ["unid"] = one.Unid });
+        }
     }
 
     private static JsonObject Label(string id, string view, bool isFolder) => new() { ["FolderId"] = id, ["View"] = view, ["DisplayName"] = view, ["isFolder"] = isFolder };

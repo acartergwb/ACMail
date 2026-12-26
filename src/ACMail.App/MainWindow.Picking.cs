@@ -49,7 +49,7 @@ public partial class MainWindow
     /// <summary>From anywhere in the window. A box that is being typed in selects its own text before this is asked.</summary>
     private void CanPickAll(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = ListPart.Visibility == Visibility.Visible && _compose == null && _rows.Count > 0;
+        e.CanExecute = !_inCalendar && ListPart.Visibility == Visibility.Visible && _compose == null && _rows.Count > 0;
         e.ContinueRouting = !e.CanExecute;
     }
 

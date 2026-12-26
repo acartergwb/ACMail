@@ -124,7 +124,7 @@ public partial class App : Application
     /// <summary>The icon is there while ACMail can be hidden behind it, or has notifications to show.</summary>
     private void ShowTray()
     {
-        var wanted = _current is MainWindow && (Preferences.KeepRunning || Preferences.Alerts);
+        var wanted = _current is MainWindow && (Preferences.KeepRunning || Preferences.Alerts || Preferences.ReminderMinutes > 0);
         if (wanted && _tray == null)
         {
             _tray = new Tray();

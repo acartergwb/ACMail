@@ -83,6 +83,8 @@ public partial class MainWindow : Window
         OwnFolders.ItemsSource = _ownRows;
 
         _toastTimer.Tick += (_, _) => HideToast();
+        StartTitleBar();
+        StartCalendar();
 
         Loaded += async (_, _) =>
         {
@@ -100,7 +102,7 @@ public partial class MainWindow : Window
         App.ColorsChanged += ShowPage;
         App.UpdateIsReady += ShowUpdate;
         App.PreferencesChanged += OnPreferences;
-        SourceInitialized += (_, _) => ShowUpdate();
+        ShowUpdate();
         Closing += OnClosing;
         Closed += async (_, _) =>
         {
@@ -127,6 +129,7 @@ public partial class MainWindow : Window
         if (_begun) return;
         _begun = true;
         await ReloadAsync();
+        await LoadEventsAsync();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         _syncing = SyncAsync();
     }
@@ -134,6 +137,10 @@ public partial class MainWindow : Window
     private async void OnPreferences()
     {
         _sync.CheckEvery = TimeSpan.FromSeconds(Chosen.CheckSeconds);
+        var before = _followed;
+        _followed = Chosen;
+        if (before.ShowUnanswered != Chosen.ShowUnanswered) await LoadEventsAsync();
+        Calendar.Follow(before);
         await ReloadAsync();
     }
 
@@ -153,14 +160,6 @@ public partial class MainWindow : Window
         catch (Exception) { }
     }
 
-    private TitleButton? _update;
-
-    private void ShowUpdate()
-    {
-        // Needs a window that has been on screen. One that starts hidden gets it when it is opened.
-        if (App.UpdateReady is { } version && _update == null && new WindowInteropHelper(this).Handle != 0) _update = new TitleButton(this, "Restart to update", $"Version {version} is ready", Update);
-    }
-
     private void Update()
     {
         // Closing sends or saves anything unfinished first. The new version starts once this one has gone.
@@ -174,6 +173,7 @@ public partial class MainWindow : Window
         _sync.Moved += (folder, unids, read) => Dispatcher.InvokeAsync(() => OnMoved(folder, unids, read));
         _sync.StatusChanged += status => Dispatcher.InvokeAsync(() => Show(status));
         _sync.MailChanged += () => Dispatcher.InvokeAsync(async () => { await ReloadAsync(); if (_shown == null) await ShowOpenAsync(); });
+        _sync.CalendarChanged += () => Dispatcher.InvokeAsync(LoadEventsAsync);
         try { await Task.Run(() => _sync.RunAsync(_closing.Token)); }
         catch (Exception e)
         {
@@ -211,7 +211,7 @@ public partial class MainWindow : Window
         if (!RefreshButton.IsEnabled) return;
         _sync.Refresh();
         // The inbox and drafts are part of every full check. Another list on show is fetched here.
-        if (IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
+        if (!_inCalendar && IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
     }
 
     // ---- lists
@@ -224,7 +224,7 @@ public partial class MainWindow : Window
         var searching = !string.IsNullOrWhiteSpace(typed);
         var (inUse, seen) = (App.InUse, _seen);
         var onTheWay = _onTheWay.ToHashSet();
-        var (rows, folders, own, fresh) = await Task.Run(() =>
+        var (rows, folders, own, fresh, unreadNow) = await Task.Run(() =>
         {
             var listed = searching ? _store.Search(typed, 0, wanted, filter, open) : _store.List(folder, 0, wanted, filter, open);
             var found = searching || filter.Sort != MailSort.Newest ? listed.Select(m => new MailRow(m, null)).ToList()
@@ -234,16 +234,18 @@ public partial class MainWindow : Window
                 // Drafts Domino doesn't have yet come first, in place of any older copy of them.
                 found = [.. waiting.Select(LocalRow), .. found.Where(r => waiting.All(d => d.Unid != r.Message.Unid))];
             string Count(int n) => n == 0 ? "" : n.ToString("N0", CultureInfo.CurrentCulture);
-            var unread = _store.UnreadIn();
+            var (unread, inInbox) = (_store.UnreadIn(), _store.UnreadCount(Folder.Inbox));
             List<FolderRow> all =
             [
-                new(Folder.Inbox, Count(_store.UnreadCount(Folder.Inbox))), new(MailStore.Flagged, Count(_store.FlaggedCount())),
+                new(Folder.Inbox, Count(inInbox)), new(MailStore.Flagged, Count(_store.FlaggedCount())),
                 new(Folder.Drafts, Count(_store.Count(Folder.Drafts) + waiting.Count(d => d.Unid == null))), new(Folder.Sent), new(Folder.Trash)
             ];
-            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, Count(unread.GetValueOrDefault(f.Id)), true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen));
+            return (found, all, SyncEngine.Folders(_store).Select(f => new FolderRow(f, Count(unread.GetValueOrDefault(f.Id)), true)).ToList(), inUse ? 0 : _store.UnreadSince(Folder.Inbox, seen), inInbox);
         });
         if (load != _loads) return;
         ShowCount(fresh);
+        _unread = unreadNow;
+        ShowCounts();
         ShowFolderName();
         ShowFilter();
         _filling = true;
@@ -357,6 +359,7 @@ public partial class MainWindow : Window
     {
         if (!Chosen.Alerts || App.InUse || _closing.IsCancellationRequested) return;
         _data.Log($"told about {mail.Count} new");
+        _remindedOf = null;
         _alerted = mail.Count == 1 ? mail[0].Unid : null;
         var details = Chosen.AlertDetails;
         if (mail.Count == 1) App.Notify(details ? mail[0].Sender : "New mail", details ? mail[0].Subject == "" ? "(no subject)" : mail[0].Subject : "1 new message");
@@ -366,6 +369,8 @@ public partial class MainWindow : Window
     /// <summary>Goes to the message a notification was about, or to the inbox when it was about several.</summary>
     public async void OpenAlerted()
     {
+        if (_remindedOf is { } reminded) { OpenReminded(reminded); return; }
+        ShowSide(false);
         var unid = _alerted;
         // A rule may have moved it by now.
         (_folder, _filter) = (unid != null && HomeOf(unid) is { } home ? home : Folder.Inbox, MailFilter.None);
@@ -388,6 +393,7 @@ public partial class MainWindow : Window
     private async void OnFind(object sender, ExecutedRoutedEventArgs e)
     {
         CloseMenu();
+        if (_inCalendar) { Calendar.Find(); return; }
         if (_shared && PaneOpen) await GoBackAsync();
         SearchBox.Focus();
         SearchBox.SelectAll();
@@ -490,7 +496,12 @@ public partial class MainWindow : Window
                 await Task.Run(() => _store.SaveContent(unid, content));
             }
             catch (OperationCanceledException) { return; }
-            catch (DominoException e) { if (unid == _open?.Unid) SayInBody(e.Message); return; }
+            catch (DominoException e)
+            {
+                if (unid == _open?.Unid) SayInBody(e.IsGone ? "This message isn't on Domino any more. It was deleted somewhere else." : e.Message);
+                if (e.IsGone) _sync.Refresh();
+                return;
+            }
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;

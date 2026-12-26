@@ -54,9 +54,9 @@ public partial class MainWindow
         Pane.Visibility = !_shared || over ? Visibility.Visible : Visibility.Hidden;
         ListPart.Visibility = over ? Visibility.Hidden : Visibility.Visible;
         PaneBack.CornerRadius = new CornerRadius(_hasMenu ? 0 : 10, 0, 0, 0);
-        PaneBack.BorderThickness = new Thickness(_shared ? 0 : 1, 1, 0, 0);
+        PaneBack.BorderThickness = new Thickness(_hasMenu ? 0 : 1, 1, 0, 0);
         // Otherwise the focus would stay behind in the hidden list, and keys such as R would do nothing.
-        if (opened && _compose == null) Pane.Focus();
+        if (opened && _compose == null && !_inCalendar) Pane.Focus();
         // The browser draws over everything, so there a note gets a row of its own.
         Grid.SetRow(Toast, over ? 2 : 1);
         Grid.SetColumnSpan(Toast, over ? 2 : 1);
@@ -92,6 +92,7 @@ public partial class MainWindow
         Resources["PadSend"] = new Thickness(edge, 8, right, 16);
         Resources["PadFiles"] = new Thickness(edge, 0, edge, 0);
         Resources["PadBody"] = new Thickness(edge - 2, 14, 16, 8);
+        ArrangeCalendar();
     }
 
     // ---- what the sidebar would say
@@ -117,7 +118,7 @@ public partial class MainWindow
 
     private void OnArrived(int count)
     {
-        if (ListPart.Visibility == Visibility.Visible) return;
+        if (_inCalendar || ListPart.Visibility == Visibility.Visible) return;
         _waiting += count;
         ShowWaiting();
     }
@@ -126,13 +127,13 @@ public partial class MainWindow
 
     private void CanGoBack(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = IsPicking || (_shared && PaneOpen);
+        e.CanExecute = _inCalendar ? Calendar.CanGoBack : IsPicking || (_shared && PaneOpen);
         e.ContinueRouting = !e.CanExecute;
     }
 
     private async void OnBack(object sender, RoutedEventArgs e)
     {
-        if (IsPicking) Messages.UnselectAll(); else await GoBackAsync();
+        if (_inCalendar) Calendar.GoBack(); else if (IsPicking) Messages.UnselectAll(); else await GoBackAsync();
     }
 
     /// <summary>Anything being written goes to Drafts, as it does when another message is opened.</summary>

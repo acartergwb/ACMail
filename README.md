@@ -6,7 +6,8 @@ A fast Windows mail app for HCL Domino, written in C# / .NET 10. It talks to Dom
 through the Domino REST API and updates itself from GitHub Releases.
 
 It shows your inbox, sent mail, drafts, trash and folders, searches them, flags, moves and
-deletes mail with undo, and writes and sends plain-text mail. The plan is in [docs/design.md](docs/design.md).
+deletes mail with undo, and writes and sends plain-text mail. It also shows your own calendar,
+and makes, changes and deletes events that have no guests. The plan is in [docs/design.md](docs/design.md).
 
 You need a Domino server with the REST API and its PIM module turned on. ACMail asks for
 the server's address the first time it starts. No server is built in.

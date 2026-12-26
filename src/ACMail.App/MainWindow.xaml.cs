@@ -489,7 +489,12 @@ public partial class MainWindow : Window
                 await Task.Run(() => _store.SaveContent(unid, content));
             }
             catch (OperationCanceledException) { return; }
-            catch (DominoException e) { if (unid == _open?.Unid) SayInBody(e.Message); return; }
+            catch (DominoException e)
+            {
+                if (unid == _open?.Unid) SayInBody(e.IsGone ? "This message isn't on Domino any more. It was deleted somewhere else." : e.Message);
+                if (e.IsGone) _sync.Refresh();
+                return;
+            }
             finally { if (_fetching == unid) _fetching = null; }
         }
         if (unid != _open?.Unid) return;

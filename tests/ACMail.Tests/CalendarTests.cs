@@ -86,9 +86,106 @@ public sealed class CalendarTests : IDisposable
         _domino.Calendar.Add(entry);
         await _sync.SyncOnceAsync(Ct);
         Assert.Equal(new EventTime(entry.Start, entry.End), Assert.Single(Only.Times));
-        // Not asked again at every check for mail.
+        // Asked again at every check for mail, but the event is only read when it changed.
         await _sync.SyncOnceAsync(Ct);
-        Assert.Equal((1, 1), (_domino.CalendarLists.Count, _domino.EventReads));
+        Assert.Equal((2, 1), (_domino.CalendarLists.Count, _domino.EventReads));
+    }
+
+    [Fact]
+    public async Task Changes_made_elsewhere_show_at_the_next_check_for_mail()
+    {
+        _domino.Calendar.AddRange([new(1), new(2)]);
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        _domino.Inbox.AddRange([new(1), new(2)]);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(3, _store.Events().Count);
+        var searches = _domino.Searches;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(searches, _domino.Searches);
+        _domino.Calendar.RemoveAt(0);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(2, _store.Events().Count);
+        // An invitation goes together with its mail.
+        _domino.Notices.Clear();
+        _domino.Inbox.RemoveAt(1);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("Event 2", Only.Title);
+        // While someone is looking, it doesn't take a change in the mail.
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        _sync.CalendarWatched = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(2, _store.Events().Count);
+    }
+
+    [Fact]
+    public async Task An_invitation_in_the_trash_is_not_shown()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        _domino.Trash.Add(new(1) { Unid = Meeting });
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_store.Events());
+    }
+
+    [Fact]
+    public async Task What_was_deleted_elsewhere_goes_instead_of_failing()
+    {
+        var saved = await _sync.SaveEventAsync(null, Draft(), Ct);
+        _domino.Calendar.Clear();
+        // Just made here, so ACMail looks whether it is only not listed yet.
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_store.Events());
+        _domino.Calendar.AddRange([new(1), new(2)]);
+        await _sync.SyncOnceAsync(Ct);
+        var (one, two) = (_store.Events()[0], _store.Events()[1]);
+        _domino.Calendar.Clear();
+        await _sync.DeleteEventAsync(one, Ct);
+        var problem = await Assert.ThrowsAsync<DominoException>(() => _sync.SaveEventAsync(two, Draft(), Ct));
+        Assert.Equal("This event was deleted somewhere else.", problem.Message);
+        Assert.Empty(_store.Events());
+    }
+
+    // ---- answering
+
+    [Theory]
+    [InlineData("accepted", 1)] [InlineData("tentative", 1)] [InlineData("declined", 0)]
+    public async Task Answers_an_invitation_once(string answer, int left)
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.True(Only.CanAnswer);
+        await _sync.AnswerAsync(Only, answer, Ct);
+        Assert.Equal([(Meeting, answer)], _domino.Answers);
+        Assert.Equal(left, _store.Events().Count(e => !e.Unanswered));
+        Assert.All(_store.Events(), e => Assert.Equal("Staff meeting", e.Title));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((left, left), (_store.Events().Count, _store.Events().Count(e => !e.Unanswered)));
+    }
+
+    [Fact]
+    public async Task Says_so_when_domino_does_not_keep_an_answer()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        await _sync.SyncOnceAsync(Ct);
+        _domino.IgnoresAnswers = true;
+        var problem = await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "accepted", Ct));
+        Assert.Contains("still has the invitation as unanswered", problem.Message);
+        Assert.True(Only.Unanswered);
+        _domino.Before = r => r.RequestUri!.AbsolutePath.Contains("calendarresponse") ? throw new TaskCanceledException() : null;
+        Assert.Contains("may have been sent", (await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "accepted", Ct))).Message);
+        _domino.Before = _ => null;
+        _domino.Notices.Clear();
+        Assert.True((await Assert.ThrowsAsync<DominoException>(() => _sync.AnswerAsync(Only, "accepted", Ct))).IsGone);
+        Assert.Empty(_store.Events());
+    }
+
+    [Fact]
+    public async Task Leaves_a_moved_meeting_and_a_series_to_notes()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), new JsonArray(Text(Next), Text(Next.AddDays(7))), repeats: true);
+        Notice("U", new('C', 32), Next.AddDays(-7), Text(Next.AddHours(2)));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(2, _store.Events().Count);
+        Assert.All(_store.Events(), e => Assert.True(e is { Unanswered: true, CanAnswer: false }));
     }
 
     [Fact]
@@ -115,6 +212,7 @@ public sealed class CalendarTests : IDisposable
         Assert.Equal((120, 2), (_store.Events().Count, _store.Count(Folder.Inbox)));
         await _sync.SyncOnceAsync(Ct);
         Assert.Equal((150, 1), (_store.Events().Count, _domino.CalendarLists.Count));
+        Assert.Equal(2, _domino.Searches);
     }
 
     [Fact]

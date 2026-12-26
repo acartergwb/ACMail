@@ -104,11 +104,16 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     // ---- the calendar
 
     private const int EventsAtOnce = 60;
-    private static readonly TimeSpan CalendarEvery = TimeSpan.FromMinutes(10), JustPast = TimeSpan.FromDays(31), Soon = TimeSpan.FromDays(183), WholeWay = TimeSpan.FromDays(365 * 20), InvitedSince = TimeSpan.FromDays(183), Edge = TimeSpan.FromDays(2);
+    private static readonly TimeSpan SearchEvery = TimeSpan.FromMinutes(5), JustPast = TimeSpan.FromDays(31), Soon = TimeSpan.FromDays(183), WholeWay = TimeSpan.FromDays(365 * 20), InvitedSince = TimeSpan.FromDays(183), Edge = TimeSpan.FromDays(2);
     /// <summary>A change can take some minutes to show in Domino's own list. Until then, what is here counts.</summary>
     private static readonly TimeSpan ListLags = TimeSpan.FromMinutes(10);
 
-    private DateTime _lastCalendar = DateTime.MinValue, _lastWholeCalendar = DateTime.MinValue;
+    private const int TrashLooked = 200;
+    private DateTime _lastSearch = DateTime.MinValue, _lastWholeCalendar = DateTime.MinValue;
+    private bool _inboxChanged;
+    private string _lastListed = "";
+    private EventParser.Notices? _notices;
+    private volatile bool _watched;
     private bool _moreEvents;
     /// <summary>Domino doesn't give out this person's calendar.</summary>
     public bool CalendarRefused { get; private set; }
@@ -116,58 +121,80 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public bool CalendarRead { get; private set; }
     private int _eventsRead;
     private readonly Queue<ListedEvent> _toRead = [];
-    private readonly ConcurrentDictionary<string, DateTime> _ownEvents = [];
+    /// <summary>When the person last changed or deleted an event here.</summary>
+    private readonly ConcurrentDictionary<string, DateTime> _ownEvents = [], _deletedHere = [];
 
-    private bool IsOwnChange(string unid) => _ownEvents.TryGetValue(unid, out var at) && DateTime.UtcNow - at < ListLags;
+    private static bool IsRecent(ConcurrentDictionary<string, DateTime> changes, string unid) => changes.TryGetValue(unid, out var at) && DateTime.UtcNow - at < ListLags;
+
+    /// <summary>The person is looking at the calendar, so all of it is asked for at every check, and right away.</summary>
+    public bool CalendarWatched
+    {
+        set
+        {
+            if (value == _watched) return;
+            _watched = value;
+            if (value && _askedFor.CurrentCount == 0) _askedFor.Release();
+        }
+    }
 
     /// <summary>
-    /// Every 10 minutes, asks what is on the calendar from last month to half a year ahead, and once an hour for all of it.
-    /// Domino's list doesn't have the right times, so each event that is new or changed is read on its own.
+    /// With every check for mail, asks what is on the calendar from last month to half a year ahead, and once an hour
+    /// for all of it. Domino's list doesn't have the right times, so each event that is new or changed is read on its own.
     /// True when there are more to read.
     /// </summary>
     private async Task<bool> FetchCalendarAsync(CancellationToken ct)
     {
-        if (DateTime.UtcNow - _lastCalendar > CalendarEvery)
+        // What is left of a long calendar comes first.
+        if (_toRead.Count == 0)
         {
             var (whole, now) = (DateTime.UtcNow - _lastWholeCalendar > CompareEvery, DateTimeOffset.UtcNow);
-            // Set first, so that a server without a calendar isn't asked again at every check for mail.
-            _lastCalendar = DateTime.UtcNow;
             var (from, to) = whole ? (now - WholeWay, now + WholeWay) : (now - JustPast, now + Soon);
             var listed = await domino.CalendarAsync(from, to, ct);
-            // Always as far back: a time that was called off before that would come back. Without an answer, what is here of them stays.
-            var notices = await InvitationsAsync(now - InvitedSince, ct);
-            if (notices != null)
+            var signature = string.Join('\n', listed.Select(e => e.Unid + e.Stamp).Order());
+            // A search is more work for Domino, so it is for when something may have changed. Invitations come with the mail.
+            if (whole || _watched || _inboxChanged || signature != _lastListed || DateTime.UtcNow - _lastSearch > SearchEvery)
+            {
+                (_inboxChanged, _lastSearch) = (false, DateTime.UtcNow);
+                // Always as far back: a time that was called off before that would come back.
+                _notices = await InvitationsAsync(now - InvitedSince, ct);
+            }
+            if (_notices is { } notices)
             {
                 var own = listed.Select(e => e.Unid).ToHashSet();
                 var extra = notices.Events.Where(e => !own.Contains(e.Unid)).ToList();
-                if (whole) log($"calendar: {listed.Count} in Domino's list, {extra.Count(e => e.Unanswered)} invitations and {extra.Count(e => !e.Unanswered)} others besides");
+                if (whole) log($"calendar: {listed.Count} in Domino's list, {extra.Count(e => e.Unanswered)} invitations and {extra.Count(e => !e.Unanswered)} others besides, {(DateTimeOffset.UtcNow - now).TotalMilliseconds:0} ms");
                 listed = [.. listed.Where(e => !notices.Gone.Contains(e.Unid)).Select(e => notices.Without.TryGetValue(e.Unid, out var times) ? e with { Without = times, Stamp = e.Stamp + "|" + string.Join(',', times) } : e), .. extra];
             }
+            _lastListed = signature;
             if (whole) _lastWholeCalendar = DateTime.UtcNow;
             var here = store.EventStamps();
             var there = listed.Select(e => e.Unid).ToHashSet();
-            var gone = here.Where(e => !there.Contains(e.Key) && !IsOwnChange(e.Key) && (whole || (e.Value.Starts > from + Edge && e.Value.Starts < to - Edge)) && (notices != null || !e.Value.Stamp.StartsWith(FromSearch, StringComparison.Ordinal))).Select(e => e.Key).ToList();
+            // Without an answer about the invitations, what is here of them stays.
+            var gone = here.Where(e => !there.Contains(e.Key) && (whole || (e.Value.Starts > from + Edge && e.Value.Starts < to - Edge)) && (_notices != null || !e.Value.Stamp.StartsWith(FromSearch, StringComparison.Ordinal))).Select(e => e.Key).ToList();
+            // One that was made here a moment ago may only not be listed yet. Or it was deleted in Notes since.
+            foreach (var unid in gone.Where(u => IsRecent(_ownEvents, u)).ToList()) if (await domino.HasEventAsync(unid, ct)) gone.Remove(unid);
             store.RemoveEvents(gone);
-            _toRead.Clear();
             // In case a change doesn't show in the list, what is on now is read again once an hour.
-            foreach (var e in listed.Where(e => !here.TryGetValue(e.Unid, out var known) || known.Stamp != e.Stamp || (whole && known.Starts > now - JustPast && known.Starts < now + Soon))) _toRead.Enqueue(e);
-            if (gone.Count > 0) CalendarChanged?.Invoke();
+            foreach (var e in listed.Where(e => !IsRecent(_deletedHere, e.Unid) && (!here.TryGetValue(e.Unid, out var known) || known.Stamp != e.Stamp || (whole && known.Starts > now - JustPast && known.Starts < now + Soon)))) _toRead.Enqueue(e);
+            if (gone.Count > 0) { log($"calendar: {gone.Count} gone"); CalendarChanged?.Invoke(); }
         }
         if (_toRead.Count == 0) { TellCalendar(true); return false; }
 
         Report(SyncState.Working, "Syncing...");
         var batch = new List<ListedEvent>();
         while (batch.Count < EventsAtOnce && _toRead.TryDequeue(out var next)) batch.Add(next);
+        var began = DateTime.UtcNow;
         await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = BodiesAtOnce, CancellationToken = ct }, async (e, token) =>
         {
             try
             {
                 var read = await domino.EventAsync(e, token);
                 // Asked last, since the person may have changed it while it was on its way.
-                if (IsOwnChange(e.Unid)) return;
+                if ((_ownEvents.TryGetValue(e.Unid, out var own) && own >= began) || IsRecent(_deletedHere, e.Unid)) return;
                 if (read != null) store.SaveEvent(read, e.Stamp); else store.RemoveEvents([e.Unid]);
                 Interlocked.Increment(ref _eventsRead);
             }
+            catch (DominoException problem) when (problem.IsGone) { store.RemoveEvents([e.Unid]); }
             catch (DominoException problem) when (problem.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"event not read: {problem.Problem}"); }
         });
         CalendarChanged?.Invoke();
@@ -194,7 +221,9 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         try
         {
             var found = EventParser.FromSearch(await domino.CalendarDocumentsAsync(since, ct));
-            return found with { Events = found.Events.Select(e => e with { Stamp = FromSearch + e.Stamp }).ToList() };
+            // A search can still find what was deleted, as long as it is in the trash.
+            var trash = (await domino.ListAsync(Folder.Trash, 0, TrashLooked, ct)).Select(m => m.Unid).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return found with { Events = found.Events.Where(e => !trash.Contains(e.Unid)).Select(e => e with { Stamp = FromSearch + e.Stamp }).ToList() };
         }
         catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { log($"invitations not read: {e.Problem}"); return null; }
     }
@@ -212,9 +241,10 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         catch (DominoException e) when (old == null && e.MayBeDone)
         {
             // Trying again could make a second one.
-            _lastCalendar = DateTime.MinValue;
+            Refresh();
             throw new DominoException(e.Problem, "Domino didn't answer, so this may have been saved. Check your calendar before you try again.") { MayBeDone = true };
         }
+        catch (DominoException e) when (old != null && e.IsGone) { Forget(old.Unid); throw new DominoException(e.Problem, "This event was deleted somewhere else.") { IsGone = true }; }
         _ownEvents[unid] = DateTime.UtcNow;
         var saved = new CalendarEvent(unid, EventKind.Appointment, draft.Title, [new(draft.Start, draft.End)], draft.Place, draft.Notes, draft.Private, []);
         try { saved = await domino.EventAsync(new(unid, "", draft.Private, []), ct) ?? saved; }
@@ -228,17 +258,54 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     public async Task DeleteEventAsync(CalendarEvent e, CancellationToken ct)
     {
         if (!e.CanDelete) throw new InvalidOperationException("This event can't be deleted here.");
-        _ownEvents[e.Unid] = DateTime.UtcNow;
         try { await domino.DeleteEventAsync(e.Unid, ct); }
-        catch { _ownEvents.TryRemove(e.Unid, out _); throw; }
-        store.RemoveEvents([e.Unid]);
+        // Deleted somewhere else already, which is what was wanted.
+        catch (DominoException gone) when (gone.IsGone) { }
+        Forget(e.Unid);
+    }
+
+    private void Forget(string unid)
+    {
+        _deletedHere[unid] = DateTime.UtcNow;
+        store.RemoveEvents([unid]);
         CalendarChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Answers an invitation, and looks whether Domino has the answer. The organizer is told, so an answer that
+    /// may have been sent is never sent again without the person knowing.
+    /// </summary>
+    public async Task AnswerAsync(CalendarEvent invitation, string answer, CancellationToken ct)
+    {
+        if (!invitation.CanAnswer) throw new InvalidOperationException("This invitation can't be answered here.");
+        try { await domino.AnswerAsync(invitation.Unid, answer, ct); }
+        catch (DominoException e) when (e.MayBeDone)
+        {
+            Refresh();
+            throw new DominoException(e.Problem, "Domino didn't answer, so your reply may have been sent. Check the invitation in Notes before you try again.") { MayBeDone = true };
+        }
+        catch (DominoException e) when (e.IsGone)
+        {
+            // Or the server has no way to answer, which it says in the same way.
+            if (await domino.InvitationAsync(invitation, ct) != null) throw;
+            Forget(invitation.Unid);
+            throw new DominoException(e.Problem, "This invitation was deleted somewhere else.") { IsGone = true };
+        }
+        log($"invitation answered: {answer}");
+        _ownEvents[invitation.Unid] = DateTime.UtcNow;
+        var now = await domino.InvitationAsync(invitation, ct);
+        log(now is { } state ? $"after the answer: {(state.Answered ? "answered" : "still waiting")}, {(state.Event == null ? "not on the calendar" : "on the calendar")}" : "after the answer: gone");
+        if (now is { Answered: false }) throw new DominoException(DominoProblem.Refused, "Domino took your answer, but still has the invitation as unanswered. Check it in Notes.") { MayBeDone = true };
+        if (now is { Event: { } e2 } && answer != "declined") store.SaveEvent(e2, ""); else store.RemoveEvents([invitation.Unid]);
+        CalendarChanged?.Invoke();
+        // The invitation may have left the inbox.
+        Refresh();
     }
 
     /// <summary>Checks the whole inbox and the folders right away, instead of at the next turn.</summary>
     public void Refresh()
     {
-        _lastCompare = _lastFolders = _lastCalendar = _lastWholeCalendar = DateTime.MinValue;
+        _lastCompare = _lastFolders = _lastWholeCalendar = DateTime.MinValue;
         Report(SyncState.Working, "Syncing...");
         if (_askedFor.CurrentCount == 0) _askedFor.Release();
     }
@@ -294,6 +361,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
                     store.SetFact(SortedSince, DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds().ToString());
                 }
                 await SortAsync(ct);
+                _inboxChanged |= changed;
                 if (changed) MailChanged?.Invoke();
             }
             try { await FetchListAsync(Folder.Drafts, 0, NewestCount, ct); }
@@ -324,6 +392,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         if (!IsCurrent(before)) return newest;
         var arrived = store.Arrivals(Folder.Inbox, newest);
         var changed = store.ReplaceNewest(Folder.Inbox, newest);
+        _inboxChanged |= changed;
         // Before anyone sees it, so that mail doesn't show up in the inbox only to leave it.
         var read = await SortAsync(ct);
         if (changed) MailChanged?.Invoke();

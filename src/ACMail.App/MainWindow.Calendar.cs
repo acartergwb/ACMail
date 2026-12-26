@@ -11,7 +11,10 @@ public partial class MainWindow
     public static readonly RoutedCommand ShowMailSide = new(), ShowCalendarSide = new();
 
     private bool _inCalendar;
-    private string _unreadCount = "";
+    private int _unread;
+    private IReadOnlyList<CalendarEvent> _events = [];
+    /// <summary>Events end by themselves, without anything changing on Domino.</summary>
+    private readonly DispatcherTimer _eventsEnd = new() { Interval = TimeSpan.FromSeconds(20) };
     private int _eventLoads;
 
     private void StartCalendar()
@@ -22,6 +25,9 @@ public partial class MainWindow
         Calendar.NewAsked += NewEvent;
         Calendar.EditAsked += o => AskEvent(o, o.Start.Date);
         Calendar.AnswerAsked += (o, answer) => _ = AnswerAsync(o, answer);
+        _eventsEnd.Tick += (_, _) => ShowCounts();
+        _eventsEnd.Start();
+        Closed += (_, _) => _eventsEnd.Stop();
         IsVisibleChanged += (_, _) => WatchCalendar();
         StateChanged += (_, _) => WatchCalendar();
         Calendar.DeleteAsked += o => _ = DeleteEventAsync(o);
@@ -63,12 +69,13 @@ public partial class MainWindow
 
     private async Task LoadEventsAsync()
     {
-        // Not while the mail is on show. Going to the calendar loads it.
-        if (!_inCalendar || _closing.IsCancellationRequested) return;
+        if (_closing.IsCancellationRequested) return;
         var load = ++_eventLoads;
         var (events, me) = await Task.Run(() => (_store.Events(), _store.NamesOf([OutgoingMail.BareAddress(_account.Email)]).Values.FirstOrDefault() ?? ""));
         if (load != _eventLoads) return;
         (Calendar.Me, Calendar.IsWhole, Calendar.IsRefused) = (me, _sync.CalendarRead, _sync.CalendarRefused);
+        _events = events;
+        ShowCounts();
         Calendar.Show(events);
     }
 

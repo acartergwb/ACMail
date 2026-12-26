@@ -148,7 +148,8 @@ Problems seen in some versions of the API, to design around:
 ## Calendar
 
 Mail and Calendar are two sides of one window, with a switch between them in the corner of the
-title bar: two icons, where the side on show is green. A message being written stays as it is
+title bar: two icons, where the side on show is green. Each has a count that is there whichever
+side is on show: unread mail in the inbox, and events left today, without those that take all day. A message being written stays as it is
 while the calendar is on show.
 
 The window draws its own title bar. The one Windows draws takes no controls, and gets lower when

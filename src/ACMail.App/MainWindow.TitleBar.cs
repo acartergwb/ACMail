@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using ACMail.Core;
 
 namespace ACMail.App;
 
@@ -88,16 +91,28 @@ public partial class MainWindow
 
     private void OnSideChosen(object sender, RoutedEventArgs e) { if (!_telling && IsInitialized) ShowSide(sender == CalendarChoice); }
 
-    /// <summary>Says which side is on show, and how much is unread in the inbox while that is out of sight.</summary>
     private void ShowSideChosen()
     {
         _telling = true;
         (_inCalendar ? CalendarChoice : MailChoice).IsChecked = true;
         _telling = false;
-        var seen = _inCalendar && _unreadCount != "";
-        UnreadText.Text = _unreadCount.Length > 2 ? "99+" : _unreadCount;
-        UnreadBadge.Visibility = When(seen);
-        AutomationProperties.SetName(MailChoice, seen ? $"Mail, {_unreadCount} unread" : "Mail");
+    }
+
+    /// <summary>How much is unread in the inbox, and how many events are left today.</summary>
+    private void ShowCounts()
+    {
+        Show(UnreadBadge, UnreadText, MailChoice, "Mail", "Ctrl+1", _unread, "unread");
+        var left = Agenda.LeftToday(_events, DateTime.Now);
+        Show(TodayBadge, TodayText, CalendarChoice, "Calendar", "Ctrl+2", left, left == 1 ? "event left today" : "events left today");
+
+        static void Show(FrameworkElement badge, TextBlock text, FrameworkElement side, string name, string key, int count, string of)
+        {
+            text.Text = count > 99 ? "99+" : count.ToString(CultureInfo.CurrentCulture);
+            badge.Visibility = When(count > 0);
+            var said = count > 0 ? $"{name}, {count:N0} {of}" : name;
+            AutomationProperties.SetName(side, said);
+            side.ToolTip = $"{said} ({key})";
+        }
     }
 
     private void ShowUpdate()

@@ -21,6 +21,9 @@ public partial class MainWindow
         Calendar.MonthAsked += () => OnMenu(this, new RoutedEventArgs());
         Calendar.NewAsked += NewEvent;
         Calendar.EditAsked += o => AskEvent(o, o.Start.Date);
+        Calendar.AnswerAsked += (o, answer) => _ = AnswerAsync(o, answer);
+        IsVisibleChanged += (_, _) => WatchCalendar();
+        StateChanged += (_, _) => WatchCalendar();
         Calendar.DeleteAsked += o => _ = DeleteEventAsync(o);
     }
 
@@ -39,6 +42,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(RefreshButton, calendar ? "Check for changes now" : "Check for mail now");
         ShowSideChosen();
         Arrange();
+        WatchCalendar();
         if (calendar) _ = LoadEventsAsync();
         // The focus would stay with something that is now hidden, and keys would go nowhere.
         Dispatcher.InvokeAsync(() => { if (calendar) NewEventButton.Focus(); else if (_compose == null) (_hasMenu ? (UIElement)Messages : Folders).Focus(); }, DispatcherPriority.Input);
@@ -68,6 +72,9 @@ public partial class MainWindow
         Calendar.Show(events);
     }
 
+    /// <summary>The calendar is kept closest to Domino while someone is looking at it.</summary>
+    private void WatchCalendar() => _sync.CalendarWatched = _inCalendar && IsVisible && WindowState != WindowState.Minimized;
+
     // ---- the person's own events
 
     private void NewEvent(DateTime day) => AskEvent(null, day);
@@ -81,7 +88,7 @@ public partial class MainWindow
         {
             try { saved = await Task.Run(() => _sync.SaveEventAsync(old?.Event, draft, _closing.Token)); asked = draft; return null; }
             catch (OperationCanceledException) { return null; }
-            catch (DominoException e) { return e.MayBeDone && old == null ? e.Message : "Not saved. " + e.Message; }
+            catch (DominoException e) { return (e.MayBeDone && old == null) || e.IsGone ? e.Message : "Not saved. " + e.Message; }
         });
         if (window.ShowDialog() != true || saved == null || asked == null) return;
         var time = saved.Times[0];
@@ -90,6 +97,21 @@ public partial class MainWindow
         // Some servers get a time wrong without saying so.
         if (time.Start != asked.Start || time.End != asked.End)
             MessageBox.Show(this, $"Domino saved \"{saved.Title}\" at another time than you asked for: {EventWords.When(new Occurrence(saved, time.Start.LocalDateTime, time.End.LocalDateTime))}. Check it before you count on it.", "ACMail");
+    }
+
+    /// <summary>The organizer is told at once, and there is no taking it back, so declining is asked about first.</summary>
+    private async Task AnswerAsync(Occurrence o, string answer)
+    {
+        var title = CalendarParts.TitleOf(o.Event);
+        var organizer = o.Event.Guests.FirstOrDefault(g => g.IsOrganizer)?.Name ?? "The organizer";
+        if (answer == "declined" && !ConfirmWindow.Ask(this, $"Decline {title}?", $"{EventWords.When(o)}. {organizer} is told, and it leaves your calendar.", "Decline")) return;
+        Calendar.IsAnswering = true;
+        ShowToast("Sending your answer", null);
+        var sent = await TryAsync(() => Task.Run(() => _sync.AnswerAsync(o.Event, answer, _closing.Token)), "");
+        Calendar.IsAnswering = false;
+        if (sent) ShowToast(answer switch { "accepted" => "Accepted", "tentative" => "Answered with maybe", _ => "Declined" }, null);
+        // Too important for the corner of the window.
+        else { HideToast(); if (!_closing.IsCancellationRequested) MessageBox.Show(this, $"\"{title}\"\n\n{Status.Text}", "ACMail"); }
     }
 
     private async Task DeleteEventAsync(Occurrence o)

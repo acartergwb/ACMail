@@ -161,7 +161,7 @@ Maximize, because the window says that the pointer is over it.
 - Events of the person's own can be made, changed and deleted. Meetings with guests, events that
   repeat, all-day events and those that go past midnight can only be read: the API can't say all
   that Notes knows about them, so saving one could lose something, or leave guests untold.
-- Nothing is sent to anyone. Every write says `send=false`.
+- Making or changing an event tells nobody. Every write says `send=false`.
 
 What the API does that shaped this:
 
@@ -186,11 +186,21 @@ the calendar. So the documents of the last half year are searched too:
   `ApptUNID`. The newest counts. For a series it is about one time of it, by `RepeatInstanceDates`.
 - When the search is refused, the calendar works without these.
 
-Last month to half a year ahead is checked every 10 minutes, and the whole calendar once an hour.
+Last month to half a year ahead is asked for with every check for mail, and the whole calendar once
+an hour. The search is more work for Domino. It runs when the inbox or the list changed, while the
+calendar is on show, and otherwise every 5 minutes. What Domino says is not there goes from here as
+well, instead of showing an error. An invitation in the trash can still be found by a search, so
+the trash is looked at too.
+
 It is kept in the same encrypted file as the mail.
 
-Finding a free room, seeing other people's calendars and answering invitations need changes on
-the server, so they are left out.
+An invitation is answered with `calendarresponse`, and Domino tells the organizer. The document is
+read again after that, since only that shows whether the answer was kept. An answer that may have
+been sent is never sent again by itself. A new time for a meeting and a series are left to Notes:
+what the API does with an answer to those hasn't been tried.
+
+Finding a free room and seeing other people's calendars need changes on the server, and inviting
+people hasn't been tried, so these are left out.
 
 ## Writing
 

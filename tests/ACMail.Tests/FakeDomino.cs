@@ -58,7 +58,9 @@ internal sealed class FakeDomino : HttpMessageHandler
     public List<JsonObject> SavedEvents = [];
     /// <summary>Documents that only a search finds, by their ids.</summary>
     public Dictionary<string, JsonObject> Notices = [];
-    public bool RefusesSearch;
+    public bool RefusesSearch, IgnoresAnswers;
+    public int Searches;
+    public List<(string Unid, string Answer)> Answers = [];
     /// <summary>A new or changed event isn't in the list yet.</summary>
     public bool ListLags, RefusesCalendar;
     public Func<HttpRequestMessage, HttpResponseMessage?> Before = _ => null;
@@ -110,8 +112,20 @@ internal sealed class FakeDomino : HttpMessageHandler
             return new(HttpStatusCode.OK);
         }
         if (path.StartsWith("/api/pim-v1/calendar/default")) return await CalendarAsync(request, path, ct);
+        if (path.StartsWith("/api/pim-v1/calendarresponse/default/"))
+        {
+            var id = path.Split('/')[^1];
+            if (!Notices.TryGetValue(id, out var asked)) return new(HttpStatusCode.NotFound);
+            var answer = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["participantAction"]!;
+            Answers.Add((id, answer));
+            if (IgnoresAnswers) return new(HttpStatusCode.OK);
+            (asked["NoticeType"], asked["RespActTaken"]) = (answer == "declined" ? "R" : "A", "1");
+            if (answer == "declined") asked.Remove("CalendarDateTime"); else asked["Form"] = "Appointment";
+            return new(HttpStatusCode.OK);
+        }
         if (path == "/api/pim-v1/search")
         {
+            Searches++;
             if (RefusesSearch) return new(HttpStatusCode.Forbidden);
             var asked = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
             var form = ((string)asked["query"]!).Contains("'Notice'") ? "Notice" : "Appointment";
@@ -196,6 +210,7 @@ internal sealed class FakeDomino : HttpMessageHandler
     {
         if (RefusesCalendar) return new(HttpStatusCode.Forbidden);
         var body = request.Content == null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(ct))!.AsObject();
+        if (request.Method == HttpMethod.Get && path.Split('/').Length > 5) lock (Calendar) return new(Calendar.Any(e => e.Unid == path.Split('/')[5]) ? HttpStatusCode.OK : HttpStatusCode.NotFound) { Content = new StringContent("{}") };
         lock (Calendar)
         {
             var one = path.Split('/').Length > 5 ? Calendar.FirstOrDefault(e => e.Unid == path.Split('/')[5]) : null;

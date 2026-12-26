@@ -14,10 +14,13 @@ public enum EventKind { Appointment, Anniversary, AllDay, Meeting, Reminder }
 
 /// <summary>Something on the calendar. One that repeats has a time for each time it happens.</summary>
 /// <param name="Unanswered">An invitation the person hasn't answered. Domino keeps those with the mail.</param>
-public sealed record CalendarEvent(string Unid, EventKind Kind, string Title, IReadOnlyList<EventTime> Times, string Place, string Notes, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false)
+/// <param name="Moved">It is about a new time for a meeting there was an invitation for before.</param>
+public sealed record CalendarEvent(string Unid, EventKind Kind, string Title, IReadOnlyList<EventTime> Times, string Place, string Notes, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false, bool Moved = false)
 {
     [JsonIgnore] public bool IsAllDay => Kind is EventKind.Anniversary or EventKind.AllDay;
     [JsonIgnore] public bool HasGuests => Unanswered || Kind == EventKind.Meeting || Guests.Any(g => !g.IsOrganizer);
+    /// <summary>Not a new time, or a series: what an answer to those does on Domino isn't known well enough.</summary>
+    [JsonIgnore] public bool CanAnswer => Unanswered && !Moved && Times.Count == 1;
     /// <summary>Deleting a meeting would not tell its guests, and deleting one that repeats could take all of it.</summary>
     [JsonIgnore] public bool CanDelete => !HasGuests && Times.Count == 1;
     /// <summary>Domino's API has no way to say that an event is all day, so one of those would lose that.</summary>
@@ -27,7 +30,7 @@ public sealed record CalendarEvent(string Unid, EventKind Kind, string Title, IR
 /// <summary>A calendar entry as the list has it. The list has wrong times on some servers, so those come from the entry itself.</summary>
 /// <param name="Stamp">Differs once the entry has changed.</param>
 /// <param name="Without">Times that were moved or called off since.</param>
-public sealed record ListedEvent(string Unid, string Stamp, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false, IReadOnlyList<DateTimeOffset>? Without = null);
+public sealed record ListedEvent(string Unid, string Stamp, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false, IReadOnlyList<DateTimeOffset>? Without = null, bool Moved = false);
 
 /// <summary>What someone typed for an event of their own.</summary>
 public sealed record EventDraft(string Title, DateTimeOffset Start, DateTimeOffset End, string Place, string Notes, bool Private);
@@ -70,9 +73,10 @@ public static class EventParser
         var times = starts.Select((s, i) => new EventTime(s, ends.Count == starts.Count && ends[i] >= s ? ends[i] : s + length)).Where(t => !without.Contains(t.Start)).DistinctBy(t => t.Start).OrderBy(t => t.Start).ToList();
         if (times.Count == 0) return null;
         var place = Item(document, "Location") is { Length: > 0 } typed ? typed : RoomName(Item(document, "Room"));
-        // The subject of an invitation can say "Invitation:" and the time as well.
-        var title = listed.Unanswered && Item(document, "Topic") is { Length: > 0 } topic ? topic : Item(document, "Subject");
-        return new(listed.Unid, kind, Plain(title), times, Plain(place), Plain(MessageParser.FromDocument(document).Text.Trim()), listed.Private, listed.Guests, listed.Unanswered);
+        // The subject of an invitation can say "Invitation:" and the time as well, also after it was answered.
+        var (title, topic) = (Item(document, "Subject"), Item(document, "Topic"));
+        if (topic != "" && (listed.Unanswered || title.Contains(": " + topic, StringComparison.Ordinal))) title = topic;
+        return new(listed.Unid, kind, Plain(title), times, Plain(place), Plain(MessageParser.FromDocument(document).Text.Trim()), listed.Private, listed.Guests, listed.Unanswered, listed.Moved);
     }
 
     /// <summary>A room is written with where it is: "Oak room/Main office@Company".</summary>
@@ -108,10 +112,14 @@ public static class EventParser
             // What is newest counts, when a meeting was moved more than once, or called off after that.
             .Where(d => !d.IsNotice || !changes.Any(c => c.About == d.About && c.Unid != d.Unid && c.Instead.SequenceEqual(d.Instead) && c.Sent > d.Sent && (c.Type == calledOff || c.OnCalendar)))
             .Where(d => d.IsNotice || !gone.Contains(d.Unid))
-            .Select(d => new ListedEvent(d.Unid, "", false, GuestsOf(d.Document), d.IsNotice, without.GetValueOrDefault(d.About is "" ? d.Unid : d.About) is { } times && d.Instead.Count == 0 ? times : null) is var e
+            .Select(d => new ListedEvent(d.Unid, "", false, GuestsOf(d.Document), d.IsNotice, without.GetValueOrDefault(d.About is "" ? d.Unid : d.About) is { } times && d.Instead.Count == 0 ? times : null, d.IsNotice && d.Type == moved) is var e
                 ? e with { Stamp = string.Join('|', DominoClient.Text((Node(d.Document, "@meta") as JsonObject)?["revision"]), DominoClient.Text((Node(d.Document, "@meta") as JsonObject)?["lastmodified"]), string.Join(',', e.Without ?? [])) } : e).ToList();
         return new(events, gone, without);
     }
+
+    /// <summary>Whether the document is an invitation that still waits for an answer.</summary>
+    public static bool IsWaiting(JsonObject document) => Item(document, "Form").Equals("Notice", StringComparison.OrdinalIgnoreCase) && Item(document, "NoticeType") is "I" or "U" && Item(document, "RespActTaken") != "1";
+    public static bool IsDeclined(JsonObject document) => Item(document, "NoticeType") == "R" || Dates(document, "CalendarDateTime").Count == 0;
 
     private static bool IsUnid(string text) => text.Length == 32 && text.All(char.IsAsciiHexDigit);
 

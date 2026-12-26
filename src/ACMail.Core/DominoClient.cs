@@ -14,6 +14,8 @@ public sealed class DominoException(DominoProblem problem, string message) : Exc
     public DominoProblem Problem { get; } = problem;
     /// <summary>The request may have reached Domino, so what it asked for may be done.</summary>
     public bool MayBeDone { get; init; }
+    /// <summary>What was asked for isn't on Domino, or not any more.</summary>
+    public bool IsGone { get; init; }
 }
 
 /// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
@@ -246,7 +248,7 @@ public sealed class DominoClient : IDisposable
 
     /// <summary>One event with its times. Null when it has none.</summary>
     public async Task<CalendarEvent?> EventAsync(ListedEvent listed, CancellationToken ct = default) =>
-        await JsonAsync($"{Pim}rawitem/{listed.Unid}", ct) is JsonObject document ? EventParser.FromDocument(listed, document)
+        await JsonAsync($"{Pim}rawitem/{listed.Unid}", ct) is JsonObject document ? EventParser.FromDocument(listed with { Unanswered = listed.Unanswered && EventParser.IsWaiting(document) }, document)
         : throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
 
     /// <summary>Makes an event on the person's own calendar, or changes one. Nobody is told. Returns its id.</summary>
@@ -265,6 +267,32 @@ public sealed class DominoClient : IDisposable
         if (unid != null) return unid;
         var made = Text(reply?["unid"]);
         return IsUnid(made) ? made.ToUpperInvariant() : throw new DominoException(DominoProblem.NotDomino, "Domino did not say whether the event was saved. Check your calendar before you try again.");
+    }
+
+    /// <summary>Whether an event is still on the calendar. A deleted one can still be read as a document for a while.</summary>
+    public async Task<bool> HasEventAsync(string unid, CancellationToken ct = default)
+    {
+        if (!IsUnid(unid)) throw new ArgumentException("Not an event id.", nameof(unid));
+        try { await SendAsync(HttpMethod.Get, $"{Calendar}/{unid}", "application/json", ct); return true; }
+        catch (DominoException e) when (e.IsGone) { return false; }
+    }
+
+    /// <summary>Answers an invitation. Domino tells the organizer.</summary>
+    /// <param name="answer">"accepted", "tentative" or "declined".</param>
+    public Task AnswerAsync(string unid, string answer, CancellationToken ct = default) =>
+        !IsUnid(unid) || answer is not ("accepted" or "tentative" or "declined") ? throw new ArgumentException("Not an answer to an invitation.")
+        : SendAsync(HttpMethod.Post, $"{Pim}calendarresponse/default/{unid}", "application/json", ct, () => JsonBody(new JsonObject { ["participantAction"] = answer }));
+
+    /// <summary>What has become of an invitation: whether it has an answer, and the event if it is on the calendar. Null when it is gone.</summary>
+    public async Task<(bool Answered, CalendarEvent? Event)?> InvitationAsync(CalendarEvent invitation, CancellationToken ct = default)
+    {
+        try
+        {
+            if (await JsonAsync($"{Pim}rawitem/{invitation.Unid}", ct) is not JsonObject document) throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
+            var waits = EventParser.IsWaiting(document);
+            return (!waits, EventParser.IsDeclined(document) ? null : EventParser.FromDocument(new(invitation.Unid, "", invitation.Private, invitation.Guests, waits), document));
+        }
+        catch (DominoException e) when (e.Problem == DominoProblem.Refused) { return null; }
     }
 
     public Task DeleteEventAsync(string unid, CancellationToken ct = default) =>
@@ -314,7 +342,7 @@ public sealed class DominoClient : IDisposable
             var (status, body) = await ExchangeAsync(request, limit ?? Usual, ct);
             if (status == HttpStatusCode.Unauthorized && !again) { token = await TokenAsync(token, ct); continue; }
             if ((int)status is >= 200 and < 300) return body;
-            throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).");
+            throw new DominoException(DominoProblem.Refused, $"Domino refused the request ({(int)status}).") { IsGone = status == HttpStatusCode.NotFound };
         }
     }
 

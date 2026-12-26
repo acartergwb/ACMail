@@ -44,7 +44,9 @@ internal static class EventDetails
 
     /// <summary>Why there is no Edit button, or null when there is one.</summary>
     private static string? Why(CalendarEvent e) =>
-        e.Unanswered ? "You haven't answered this invitation. You can answer it in Notes."
+        e.CanAnswer ? null
+        : e.Moved ? "This meeting has a new time, which you haven't answered. You can do that in Notes."
+        : e.Unanswered ? "You haven't answered this invitation. It repeats, so answer it in Notes."
         : e.HasGuests ? "Meetings with guests can be changed or answered in Notes."
         : e.Times.Count > 1 ? "Events that repeat can be changed in Notes."
         : e.CanEdit ? null

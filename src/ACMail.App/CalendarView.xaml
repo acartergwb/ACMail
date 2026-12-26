@@ -77,12 +77,13 @@
                     <TextBlock Text="{Binding Top}" FontSize="13" TextAlignment="{Binding TimeSide}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding Bottom}" Style="{StaticResource Quiet}" TextAlignment="{Binding TimeSide}" TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
-                  <Border x:Name="Mark" Width="10" Height="10" CornerRadius="3" Background="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,5,12,0" Visibility="{Binding MarkSeen}"/>
+                  <Border x:Name="Mark" Width="10" Height="10" CornerRadius="3" Background="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,5,12,0" BorderBrush="{DynamicResource Accent}" BorderThickness="1.5" Visibility="{Binding MarkSeen}"/>
                   <StackPanel>
                     <local:MarkedText Plain="{Binding Title}" Typed="{Binding Typed}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                     <local:MarkedText Plain="{Binding Under}" Typed="{Binding Typed}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </DockPanel>
+                <DataTemplate.Triggers><DataTrigger Binding="{Binding Unanswered}" Value="True"><Setter TargetName="Mark" Property="Background" Value="Transparent"/></DataTrigger></DataTemplate.Triggers>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

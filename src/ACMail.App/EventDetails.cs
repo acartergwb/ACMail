@@ -44,7 +44,8 @@ internal static class EventDetails
 
     /// <summary>Why there is no Edit button, or null when there is one.</summary>
     private static string? Why(CalendarEvent e) =>
-        e.HasGuests ? "Meetings with guests can be changed or answered in Notes."
+        e.Unanswered ? "You haven't answered this invitation. You can answer it in Notes."
+        : e.HasGuests ? "Meetings with guests can be changed or answered in Notes."
         : e.Times.Count > 1 ? "Events that repeat can be changed in Notes."
         : e.CanEdit ? null
         : e.IsAllDay ? "All-day events can be changed in Notes."
@@ -58,7 +59,7 @@ internal static class EventDetails
     private static DockPanel Person(Guest guest, string me)
     {
         var name = guest.Name.Equals(me, StringComparison.CurrentCultureIgnoreCase) ? guest.Name + " (you)" : guest.Name;
-        var (reply, color) = guest.IsOrganizer ? ("Organizer", "Second") : guest.Reply switch { "accepted" => ("Accepted", "Accent"), "declined" => ("Declined", "Bad"), "tentative" => ("Maybe", "Second"), _ => ("No reply yet", "Second") };
+        var (reply, color) = guest.IsOrganizer ? ("Organizer", "Second") : guest.Reply switch { "accepted" => ("Accepted", "Accent"), "declined" => ("Declined", "Bad"), "tentative" => ("Maybe", "Second"), null => ("", "Second"), _ => ("No reply yet", "Second") };
         var letters = Words(string.Concat(guest.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => w[..1])), size: 12, strong: true);
         (letters.HorizontalAlignment, letters.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
         var answer = Words(reply, color);

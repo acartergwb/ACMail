@@ -148,9 +148,13 @@ Problems seen in some versions of the API, to design around:
 ## Calendar
 
 Mail and Calendar are two sides of one window, with a switch between them in the corner of the
-title bar: two icons, where the side on show is green. Windows draws the title bar, so the switch
-is a small window kept in place over it, as high as the part of the bar that can be seen, and Windows is told not to draw the app's name and icon there. A message being written
-stays as it is while the calendar is on show.
+title bar: two icons, where the side on show is green. A message being written stays as it is
+while the calendar is on show.
+
+The window draws its own title bar. The one Windows draws takes no controls, and gets lower when
+the window fills the screen. Small windows laid over it were tried first: they crossed the border
+and lagged behind when the window was maximized. Windows 11's choice of layouts still shows on
+Maximize, because the window says that the pointer is over it.
 
 - Day, week, month and list. The week is Monday to Friday, and a day of the weekend joins it when
   something is on it. Search takes the list's place, with what is coming up first.
@@ -171,6 +175,16 @@ What the API does that shaped this:
   counts over what the list says.
 - A new event that Domino never answered for may have been saved. ACMail says so instead of
   "Not saved", since trying again could make a second one.
+
+Domino's list leaves out invitations nobody has answered yet, and can leave out events that
+repeat. Notes shows those because it goes by the documents: whatever has a `CalendarDateTime` is on
+the calendar. So the documents of the last half year are searched too:
+
+- An invitation (`NoticeType` I) shows with a dashed line until it is answered. Its id becomes the
+  id of the event once it is.
+- A meeting that was moved (U) or called off (C) has a document of its own, about the first one by
+  `ApptUNID`. The newest counts. For a series it is about one time of it, by `RepeatInstanceDates`.
+- When the search is refused, the calendar works without these.
 
 Last month to half a year ahead is checked every 10 minutes, and the whole calendar once an hour.
 It is kept in the same encrypted file as the mail.

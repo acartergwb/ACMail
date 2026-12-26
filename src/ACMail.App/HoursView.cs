@@ -146,7 +146,7 @@ internal sealed class HoursView : DockPanel
         var lines = new StackPanel { VerticalAlignment = height > 43 ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, height > 43 ? 4 : 0, 0, 0) };
         lines.Children.Add(Words(TitleOf(o.Event), strong: true));
         if (height > 43) lines.Children.Add(Words(EventWords.Hours(o), "Accent"));
-        var more = o.Event.Place != "" ? o.Event.Place : o.Event.Private ? "Private" : "";
+        var more = o.Event.Unanswered ? "Not answered" : o.Event.Place != "" ? o.Event.Place : o.Event.Private ? "Private" : "";
         if (height > 59 && more != "") lines.Children.Add(Words(more, "Second"));
         return lines;
     }

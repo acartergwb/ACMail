@@ -8,7 +8,8 @@ internal static class Overlay
     public static void Cover(this Window window, Window owner)
     {
         window.Owner = owner;
-        var inside = (FrameworkElement)owner.Content;
+        // Not over the title bar.
+        var inside = (owner as MainWindow)?.Whole ?? (FrameworkElement)owner.Content;
         var corner = PresentationSource.FromVisual(owner)!.CompositionTarget.TransformFromDevice.Transform(inside.PointToScreen(new Point()));
         (window.Left, window.Top, window.Width, window.Height) = (corner.X, corner.Y, inside.ActualWidth, inside.ActualHeight);
     }

@@ -52,6 +52,10 @@
     <Geometry x:Key="IconSettings">M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9M15.2 5.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6M8.8 14.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6</Geometry>
     <Geometry x:Key="IconMail">M3.5 6.5h17v11h-17zM4 7l8 6.2L20 7</Geometry>
     <Geometry x:Key="IconCalendar">M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4</Geometry>
+    <Geometry x:Key="IconMinimize">M5 12h14</Geometry>
+    <Geometry x:Key="IconMaximize">M5.5 5.5h13v13h-13z</Geometry>
+    <Geometry x:Key="IconRestore">M5.5 8.5h10v10h-10zM8.5 8.500V5.500h10v10h-3</Geometry>
+    <Geometry x:Key="IconCloseWindow">M5.5 5.5l13 13M18.5 5.5l-13 13</Geometry>
     <Geometry x:Key="IconLeft">M14.5 6l-6 6l6 6</Geometry>
     <Geometry x:Key="IconRight">M9.5 6l6 6l-6 6</Geometry>
     <Geometry x:Key="IconClock">M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 1.8</Geometry>
@@ -211,13 +215,29 @@
     </Style>
     <!-- What sits in the title bar is as high as the bar, and has no box until it is pointed at. -->
     <Style x:Key="TitleBarButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Back" Background="{DynamicResource Back}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+              <!-- Maximize doesn't get the pointer itself. -->
+              <Trigger Property="Tag" Value="pointed"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Back" Property="Opacity" Value=".5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="TitleBarClose" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Danger}"/><Setter Property="Foreground" Value="{DynamicResource OnDanger}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -247,8 +267,9 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" ClipToBounds="True"><ContentPresenter/></Border>
+            <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" ClipToBounds="True"><Grid><Rectangle x:Name="Dashes" Margin="-8,-1" RadiusX="6" RadiusY="6" Stroke="{DynamicResource Accent}" StrokeThickness="1.2" StrokeDashArray="4 3" Visibility="Collapsed"/><ContentPresenter/></Grid></Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="Uid" Value="unanswered"><Setter TargetName="Dashes" Property="Visibility" Value="Visible"/><Setter TargetName="Back" Property="Background" Value="{DynamicResource Surface}"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
             </ControlTemplate.Triggers>

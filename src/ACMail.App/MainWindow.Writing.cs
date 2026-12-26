@@ -299,7 +299,7 @@ public partial class MainWindow
                     "ACMail", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 (_closingDown, App.Quitting, App.AfterUpdate) = (false, false, AfterUpdate.StayClosed);
-                if (_update != null) _update.IsEnabled = true;
+                UpdateButton.IsEnabled = true;
                 return;
             }
         }

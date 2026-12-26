@@ -133,6 +133,118 @@ public sealed class CalendarTests : IDisposable
         Assert.DoesNotContain(_log, l => l.Contains("Event"));
     }
 
+    // ---- what Domino's list leaves out
+
+    private static readonly DateTime Next = DateTime.UtcNow.Date.AddDays(4).AddHours(20);
+    private static string Text(DateTime at) => at.ToString("yyyy-MM-ddTHH:mm:ss") + ".00Z";
+    private static readonly string Meeting = new('B', 32);
+
+    private string Notice(string type, string about, DateTime sent, JsonNode? times, DateTime? instead = null, string form = "Notice", bool repeats = false)
+    {
+        var unid = type == "I" || form == "Appointment" ? about : (0xF0000 + _domino.Notices.Count).ToString("X32");
+        var document = new JsonObject
+        {
+            ["Form"] = form, ["NoticeType"] = type, ["AppointmentType"] = "3", ["ApptUNID"] = about, ["Subject"] = "Invitation: Staff meeting (today)", ["Topic"] = "Staff meeting", ["Body"] = "Bring ideas.",
+            ["Chair"] = "CN=Marcus Lee/O=Company", ["RequiredAttendees"] = new JsonArray("CN=Dana Ruiz/O=Company", "CN=Marcus Lee/O=Company"), ["Room"] = "Oak room/Main office@Company", ["DeliveredDate"] = Text(sent), ["StartDateTime"] = Text(Next)
+        };
+        if (times != null) (document["CalendarDateTime"], document["EndDateTime"]) = (times, Text(Next.AddMinutes(30)));
+        if (instead is { } original) (document["OrgRepeat"], document["OriginalStartDate"]) = ("1", Text(original));
+        if (repeats) (document["OrgRepeat"], document["Repeats"]) = ("1", "1");
+        _domino.Notices[unid] = document;
+        return unid;
+    }
+
+    private List<DateTime> Starts => _store.Events().SelectMany(e => e.Times).Select(t => t.Start.UtcDateTime).Order().ToList();
+    private async Task SyncAgain() { _sync.Refresh(); await _sync.SyncOnceAsync(Ct); }
+
+    [Fact]
+    public async Task Shows_an_invitation_without_an_answer()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(("Staff meeting", "Oak room", "Bring ideas.", true, false, false), (Only.Title, Only.Place, Only.Notes, Only.Unanswered, Only.CanEdit, Only.CanDelete));
+        Assert.Equal([new("Marcus Lee", true, null), new("Dana Ruiz", false, null)], Only.Guests);
+        Assert.Equal([Next], Starts);
+        // Once answered, it is in Domino's own list under the same id.
+        _domino.Notices[Meeting]["Form"] = "Appointment";
+        _domino.Notices[Meeting]["NoticeType"] = "A";
+        _domino.Calendar.Add(new(1) { Unid = Meeting, Kind = "3" });
+        await SyncAgain();
+        Assert.False(Only.Unanswered);
+    }
+
+    [Fact]
+    public async Task An_invitation_that_was_moved_has_only_its_newest_time()
+    {
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        Notice("U", Meeting, Next.AddDays(-8), Text(Next.AddHours(1)));
+        Notice("U", Meeting, Next.AddDays(-7), Text(Next.AddHours(2)));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal([Next.AddHours(2)], Starts);
+        Notice("C", Meeting, Next.AddDays(-6), null);
+        await SyncAgain();
+        Assert.Empty(Starts);
+    }
+
+    [Fact]
+    public async Task A_meeting_already_accepted_follows_a_move_and_a_cancellation()
+    {
+        _domino.Calendar.Add(new(1) { Unid = Meeting, Kind = "3", Start = Next, End = Next.AddHours(1) });
+        await _sync.SyncOnceAsync(Ct);
+        Notice("U", Meeting, Next.AddDays(-7), Text(Next.AddDays(1)));
+        await SyncAgain();
+        Assert.Equal([Next.AddDays(1)], Starts);
+        Assert.True(Only.Unanswered);
+        // Accepted: the meeting itself has the new time, and the note is done with.
+        _domino.Notices.Values.Single()["RespActTaken"] = "1";
+        (_domino.Calendar[0].Start, _domino.Calendar[0].End, _domino.Calendar[0].Updated) = (Next.AddDays(1), Next.AddDays(1).AddHours(1), "2");
+        await SyncAgain();
+        Assert.False(Only.Unanswered);
+        Notice("C", Meeting, Next.AddDays(-6), null);
+        await SyncAgain();
+        Assert.Empty(Starts);
+    }
+
+    [Fact]
+    public async Task One_time_of_a_series_can_be_moved_or_called_off()
+    {
+        Notice("A", Meeting, Next.AddDays(-9), new JsonArray(Text(Next), Text(Next.AddDays(7)), Text(Next.AddDays(14))), form: "Appointment", repeats: true);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.False(Only.Unanswered);
+        Assert.Equal([Next, Next.AddDays(7), Next.AddDays(14)], Starts);
+        Notice("U", Meeting, Next.AddDays(-8), Text(Next.AddDays(8)), instead: Next.AddDays(7));
+        Notice("C", Meeting, Next.AddDays(-8), null, instead: Next.AddDays(14));
+        await SyncAgain();
+        Assert.Equal([Next, Next.AddDays(8)], Starts);
+    }
+
+    [Fact]
+    public async Task Answers_from_others_and_what_was_declined_are_not_shown()
+    {
+        Notice("A", Meeting, Next.AddDays(-9), Text(Next), form: "Notice");
+        Notice("R", new('C', 32), Next.AddDays(-9), Text(Next), form: "Appointment");
+        Notice("E", Meeting, Next.AddDays(-9), null);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(Starts);
+    }
+
+    [Fact]
+    public async Task Invitations_stay_when_a_later_search_is_refused()
+    {
+        _domino.RefusesSearch = true;
+        _domino.Calendar.Add(new(1));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("Event 1", Only.Title);
+        _domino.RefusesSearch = false;
+        Notice("I", Meeting, Next.AddDays(-9), Text(Next));
+        await SyncAgain();
+        Assert.Equal(2, _store.Events().Count);
+        _domino.RefusesSearch = true;
+        await SyncAgain();
+        Assert.Equal(2, _store.Events().Count);
+        Assert.False(_sync.CalendarRefused);
+    }
+
     // ---- the person's own changes
 
     private static EventDraft Draft(string title = "Plan, print", int hour = 15) => new(title, DateTime.UtcNow.Date.AddDays(3).AddHours(hour), DateTime.UtcNow.Date.AddDays(3).AddHours(hour + 1), "Maple room", "Notes here", true);
@@ -266,7 +378,7 @@ public sealed class CalendarTests : IDisposable
             System.Globalization.CultureInfo.CurrentCulture = new("en-US");
             string Hours(double from, double to) => EventWords.Hours(Day.AddHours(from), Day.AddHours(to));
             Assert.Equal(("10 - 11:30 AM", "11 AM - 1 PM", "9:15 AM", "11 PM - 12 AM"), (Hours(10, 11.5), Hours(11, 13), Hours(9.25, 9.25), Hours(23, 24)));
-            Assert.Equal(("January 11 - 15, 2027", "January 29 - February 2, 2027", "December 28, 2026 - January 1, 2027", "Jan 11 - 15"),
+            Assert.Equal(("January 11 - 15, 2027", "Jan 29 - Feb 2, 2027", "Dec 28, 2026 - Jan 1, 2027", "Jan 11 - 15"),
                 (EventWords.Range(Day.AddDays(-2), Day.AddDays(2)), EventWords.Range(new(2027, 1, 29), new(2027, 2, 2)), EventWords.Range(new(2026, 12, 28), new(2027, 1, 1)), EventWords.Range(Day.AddDays(-2), Day.AddDays(2), true)));
             Assert.Equal("11 PM - 12 AM", EventWords.Hours(new Occurrence(At("a", 23, 24), Day.AddHours(23), Day.AddHours(24))));
             Assert.Equal("All day", EventWords.Hours(new Occurrence(At("a", 0, 24) with { Kind = EventKind.AllDay }, Day, Day.AddDays(1))));

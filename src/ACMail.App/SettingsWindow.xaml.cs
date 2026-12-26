@@ -43,7 +43,7 @@ public partial class SettingsWindow : Window
         Shortcuts.ItemsSource = Keys;
         // An icon file holds several sizes, and an image left to itself takes the smallest.
         Logo.Source = BitmapDecoder.Create(new Uri("pack://application:,,,/ACMail.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.First(f => f.PixelWidth >= 64);
-        Pages.ItemsSource = new[] { "General", "Reading", "Writing", "Notifications", "Account", "About" }.Select(n => new SettingsPage(n)).ToList();
+        Pages.ItemsSource = new[] { "General", "Reading", "Writing", "Calendar", "Notifications", "Account", "About" }.Select(n => new SettingsPage(n)).ToList();
         Pages.SelectedIndex = 0;
         Loaded += (_, _) => (Pages.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem)?.Focus();
     }
@@ -100,9 +100,17 @@ public partial class SettingsWindow : Window
                 Switch("Ask before sending outside the company", "", now.AskOutside, (p, v) => p with { AskOutside = v });
                 Switch("Check spelling as I type", "", now.CheckSpelling, (p, v) => p with { CheckSpelling = v });
                 break;
+            case "Calendar":
+                Choice("Remind me before an event", "A Windows notification while ACMail is running. Not for all-day events, or invitations you haven't answered.", now.ReminderMinutes, (p, v) => p with { ReminderMinutes = v }, [.. Preferences.ReminderChoices.Select(m => (m == 0 ? "Off" : $"{m} min", m))]);
+                Choice("Open the calendar on", "", now.CalendarOpensOn, (p, v) => p with { CalendarOpensOn = v }, [.. Enum.GetValues<CalendarLook>().Select(l => (l.ToString(), l))]);
+                Choice("Week starts on", "", now.WeekStartsSunday, (p, v) => p with { WeekStartsSunday = v }, ("Sunday", true), ("Monday", false));
+                Choice("Weekends in the week view", "", now.AlwaysWeekends, (p, v) => p with { AlwaysWeekends = v }, ("When something is on them", false), ("Always", true));
+                Choice("Day and week start at", "Earlier hours are there when you scroll up.", now.DayStartsAt, (p, v) => p with { DayStartsAt = v }, [.. Preferences.DayStartChoices.Select(h => (EventWords.Clock(DateTime.Today.AddHours(h)), h))]);
+                Switch("Show invitations I haven't answered", "With a dashed outline until you do.", now.ShowUnanswered, (p, v) => p with { ShowUnanswered = v });
+                break;
             case "Notifications":
                 Switch("Tell me about new mail", "A Windows notification. Quiet while ACMail is the window you are using.", now.Alerts, (p, v) => p with { Alerts = v });
-                Switch("Show the sender and subject", "Turn this off if other people can see your screen.", now.AlertDetails, (p, v) => p with { AlertDetails = v });
+                Switch("Show details in notifications", "The sender and subject, or the name and place of an event. Turn this off if other people can see your screen.", now.AlertDetails, (p, v) => p with { AlertDetails = v });
                 Switch("Play a sound", "", now.AlertSound, (p, v) => p with { AlertSound = v });
                 Switch("Show a count on the taskbar icon", "Unread mail that came in since you last looked.", now.CountOnTaskbar, (p, v) => p with { CountOnTaskbar = v });
                 Choice("Check for new mail every", "", now.CheckSeconds, (p, v) => p with { CheckSeconds = v }, [.. Preferences.CheckChoices.Select(s => (s < 60 ? $"{s} seconds" : s == 60 ? "1 minute" : $"{s / 60} minutes", s))]);

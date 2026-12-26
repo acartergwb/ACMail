@@ -200,6 +200,11 @@ read again after that, since only that shows whether the answer was kept. An ans
 been sent is never sent again by itself. A new time for a meeting and a series are left to Notes:
 what the API does with an answer to those hasn't been tried.
 
+A reminder comes some minutes before an event, once for each time of it, and again if it is moved.
+It is a Windows notification from ACMail itself, so it needs ACMail to be running. Unlike new mail
+it also comes while ACMail is the window in use. Opening it shows the event. Events that take all
+day and invitations without an answer have none.
+
 Finding a free room and seeing other people's calendars need changes on the server, and inviting
 people hasn't been tried, so these are left out.
 

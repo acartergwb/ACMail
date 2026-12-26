@@ -166,6 +166,13 @@ public static class Agenda
     /// <summary>How many events of today aren't over yet. One that takes all day is never over, so it doesn't count.</summary>
     public static int LeftToday(IEnumerable<CalendarEvent> events, DateTime now) => Between(events, now.Date, now.Date.AddDays(1)).Count(o => !o.IsLong && IsComing(o, now));
 
+    /// <summary>
+    /// Events that start within the time someone wants to be told ahead, and haven't started. Not those that take all day,
+    /// and not invitations without an answer.
+    /// </summary>
+    public static IReadOnlyList<Occurrence> Upcoming(IEnumerable<CalendarEvent> events, DateTime now, TimeSpan ahead) => ahead <= TimeSpan.Zero ? []
+        : Between(events.Where(e => !e.Unanswered), now, now + ahead + TimeSpan.FromTicks(1)).Where(o => !o.IsLong && o.Start > now).ToList();
+
     public static bool IsComing(Occurrence o, DateTime now) => o.End > now || o.Start >= now;
 
     public static IReadOnlyList<string> Words(string typed) => typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsLetterOrDigit)).ToList();
@@ -257,6 +264,9 @@ public static class EventWords
         if (o.Event.IsAllDay) return last == o.Start.Date ? "All day" : "All day, until " + Day(last);
         return last == o.Start.Date ? Hours(o.Start, o.End) : $"{Clock(o.Start)} - {Day(o.End)}, {Clock(o.End)}";
     }
+
+    /// <summary>How long it is until an event, for a reminder of it.</summary>
+    public static string Until(DateTime start, DateTime now) => (int)Math.Ceiling((start - now).TotalMinutes) is var minutes and > 1 ? $"In {minutes} minutes" : "In 1 minute";
 
     public static string When(Occurrence o) => $"{Day(o.Start)}, {Hours(o)}";
 

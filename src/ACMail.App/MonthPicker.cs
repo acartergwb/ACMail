@@ -12,6 +12,7 @@ public sealed class MonthPicker : StackPanel
 {
     private readonly TextBlock _name = Words("", strong: true);
     private readonly Button[] _days = new Button[42];
+    private readonly TextBlock[] _letters = new TextBlock[7];
     private DateTime _month;
     private Func<DateTime, bool> _selected = _ => false;
 
@@ -34,7 +35,7 @@ public sealed class MonthPicker : StackPanel
         var names = new UniformGrid { Columns = 7 };
         for (var i = 0; i < 7; i++)
         {
-            var letter = Words(CultureInfo.CurrentCulture.DateTimeFormat.GetShortestDayName((DayOfWeek)((i + 1) % 7))[..1], "Second", 12);
+            var letter = _letters[i] = Words("", "Second", 12);
             (letter.HorizontalAlignment, letter.Height) = (HorizontalAlignment.Center, 22);
             names.Children.Add(letter);
         }
@@ -62,6 +63,7 @@ public sealed class MonthPicker : StackPanel
     {
         _name.Text = _month.ToString("MMMM yyyy", CultureInfo.CurrentCulture);
         var first = Weeks.Start(_month);
+        for (var i = 0; i < 7; i++) _letters[i].Text = CultureInfo.CurrentCulture.DateTimeFormat.GetShortestDayName(Weeks.Days[i])[..1];
         var shown = Weeks.In(_month) * 7;
         for (var i = 0; i < _days.Length; i++)
         {
@@ -77,10 +79,14 @@ public sealed class MonthPicker : StackPanel
     }
 }
 
-/// <summary>Weeks start on Monday, everywhere in the calendar.</summary>
+/// <summary>Weeks start on the day the person chose, everywhere in the calendar.</summary>
 internal static class Weeks
 {
-    public static DateTime Start(DateTime day) => day.Date.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+    private static int First => ((App)Application.Current).Preferences.WeekStartsSunday ? 0 : 1;
+
+    /// <summary>The days of the week, in order.</summary>
+    public static IReadOnlyList<DayOfWeek> Days => Enumerable.Range(First, 7).Select(d => (DayOfWeek)(d % 7)).ToList();
+    public static DateTime Start(DateTime day) => day.Date.AddDays(-(((int)day.DayOfWeek + 7 - First) % 7));
     /// <summary>How many weeks a month has days in.</summary>
     public static int In(DateTime month) => ((new DateTime(month.Year, month.Month, 1).AddMonths(1).AddDays(-1) - Start(new(month.Year, month.Month, 1))).Days / 7) + 1;
 }

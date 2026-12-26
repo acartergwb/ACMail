@@ -6,11 +6,12 @@ namespace ACMail.Core;
 [JsonConverter(typeof(JsonStringEnumConverter<Theme>))] public enum Theme { Windows, Light, Dark }
 [JsonConverter(typeof(JsonStringEnumConverter<TextSize>))] public enum TextSize { Small, Normal, Large }
 [JsonConverter(typeof(JsonStringEnumConverter<ReadWhen>))] public enum ReadWhen { AtOnce, AfterASecond, WhenIChoose }
+[JsonConverter(typeof(JsonStringEnumConverter<CalendarLook>))] public enum CalendarLook { Day, Week, Month, List }
 
 /// <summary>What the person chose in Settings. Kept on this computer, also after signing out.</summary>
 public sealed record Preferences
 {
-    public static readonly IReadOnlyList<int> UndoChoices = [0, 5, 10, 30], CheckChoices = [30, 60, 300];
+    public static readonly IReadOnlyList<int> UndoChoices = [0, 5, 10, 30], CheckChoices = [30, 60, 300], ReminderChoices = [0, 5, 10, 15, 30], DayStartChoices = [6, 7, 8, 9];
 
     public Theme Theme { get; init; }
     public TextSize TextSize { get; init; } = TextSize.Normal;
@@ -32,6 +33,14 @@ public sealed record Preferences
     public bool CountOnTaskbar { get; init; } = true;
     public int CheckSeconds { get; init; } = 30;
 
+    /// <summary>How long before an event. 0 for no reminders.</summary>
+    public int ReminderMinutes { get; init; } = 10;
+    public CalendarLook CalendarOpensOn { get; init; } = CalendarLook.Week;
+    public bool WeekStartsSunday { get; init; }
+    public bool AlwaysWeekends { get; init; }
+    public int DayStartsAt { get; init; } = 7;
+    public bool ShowUnanswered { get; init; } = true;
+
     /// <summary>Set by dragging the borders. The list has its usual width until then, written as 0.</summary>
     public double SidebarWidth { get; init; } = 212;
     public double ListWidth { get; init; }
@@ -47,7 +56,8 @@ public sealed record Preferences
         {
             var read = JsonSerializer.Deserialize<Preferences>(json) ?? new();
             // Only the choices on offer: a damaged file must not make the app ask the server without a pause.
-            return read with { UndoSeconds = UndoChoices.Contains(read.UndoSeconds) ? read.UndoSeconds : 10, CheckSeconds = CheckChoices.Contains(read.CheckSeconds) ? read.CheckSeconds : 30, TriedUpdate = read.TriedUpdate ?? "" };
+            return read with { UndoSeconds = UndoChoices.Contains(read.UndoSeconds) ? read.UndoSeconds : 10, CheckSeconds = CheckChoices.Contains(read.CheckSeconds) ? read.CheckSeconds : 30,
+                ReminderMinutes = ReminderChoices.Contains(read.ReminderMinutes) ? read.ReminderMinutes : 10, DayStartsAt = DayStartChoices.Contains(read.DayStartsAt) ? read.DayStartsAt : 7, TriedUpdate = read.TriedUpdate ?? "" };
         }
         catch (JsonException) { return new(); }
     }

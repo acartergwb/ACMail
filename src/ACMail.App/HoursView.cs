@@ -10,7 +10,7 @@ namespace ACMail.App;
 /// <summary>One or more days side by side, with their hours down the side.</summary>
 internal sealed class HoursView : DockPanel
 {
-    private const double HoursWidth = 58, FirstShown = 7, LongHeight = 92;
+    private const double HoursWidth = 58, LongHeight = 92;
     /// <summary>A shorter event is drawn this tall, so that its name can be read.</summary>
     private static readonly TimeSpan Shortest = TimeSpan.FromMinutes(30);
 
@@ -34,7 +34,7 @@ internal sealed class HoursView : DockPanel
             _head.Padding = new Thickness(0, 0, Math.Max(0, _scroll.ActualWidth - e.ViewportWidth), 0);
             if (e.VerticalChange != 0 && e.ExtentHeightChange == 0) Scrolled?.Invoke();
         };
-        Loaded += (_, _) => { if (!_placed) ScrollTo(FirstShown); };
+        Loaded += (_, _) => { if (!_placed) ScrollTo(((App)Application.Current).Preferences.DayStartsAt); };
     }
 
     public void ScrollTo(double hour)

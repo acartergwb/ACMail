@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -205,6 +206,45 @@ public sealed class DominoClient : IDisposable
         if (mail.Bcc.Count > 0) draft["bccto"] = List(mail.Bcc);
         return draft;
     }
+
+    // ---- the calendar
+
+    private const string Calendar = Pim + "calendar/default";
+
+    /// <summary>What is on the person's calendar between two moments, without the times.</summary>
+    public async Task<IReadOnlyList<ListedEvent>> CalendarAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
+    {
+        static string Moment(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        if (Parse(await SendAsync(HttpMethod.Get, $"{Calendar}?startdate={Moment(from)}&enddate={Moment(to)}", "application/json", ct, limit: ForMany)) is not JsonArray entries)
+            throw new DominoException(DominoProblem.NotDomino, "Domino sent a calendar ACMail can't read.");
+        return entries.OfType<JsonObject>().Select(EventParser.Listed).OfType<ListedEvent>().DistinctBy(e => e.Unid).ToList();
+    }
+
+    /// <summary>One event with its times. Null when it has none.</summary>
+    public async Task<CalendarEvent?> EventAsync(ListedEvent listed, CancellationToken ct = default) =>
+        await JsonAsync($"{Pim}rawitem/{listed.Unid}", ct) is JsonObject document ? EventParser.FromDocument(listed, document)
+        : throw new DominoException(DominoProblem.NotDomino, "Domino sent an event ACMail can't read.");
+
+    /// <summary>Makes an event on the person's own calendar, or changes one. Nobody is told. Returns its id.</summary>
+    public async Task<string> SaveEventAsync(string? unid, EventDraft draft, CancellationToken ct = default)
+    {
+        if (unid != null && !IsUnid(unid)) throw new ArgumentException("Not an event id.", nameof(unid));
+        var json = new JsonObject
+        {
+            ["title"] = draft.Title, ["description"] = draft.Notes,
+            // Always in UTC. Some versions of the REST API read other time zones wrong, without an error.
+            ["start"] = draft.Start.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture), ["timeZone"] = "UTC",
+            ["duration"] = $"PT{(int)(draft.End - draft.Start).TotalMinutes}M", ["privacy"] = draft.Private ? "private" : "public",
+            ["locations"] = draft.Place == "" ? new JsonObject() : new JsonObject { [Guid.NewGuid().ToString()] = new JsonObject { ["name"] = draft.Place } }
+        };
+        var reply = Parse(await SendAsync(unid == null ? HttpMethod.Post : HttpMethod.Put, unid == null ? $"{Calendar}?send=false" : $"{Calendar}/{unid}?send=false", "application/json", ct, () => JsonBody(json)));
+        if (unid != null) return unid;
+        var made = Text(reply?["unid"]);
+        return IsUnid(made) ? made.ToUpperInvariant() : throw new DominoException(DominoProblem.NotDomino, "Domino did not say whether the event was saved. Check your calendar before you try again.");
+    }
+
+    public Task DeleteEventAsync(string unid, CancellationToken ct = default) =>
+        IsUnid(unid) ? SendAsync(HttpMethod.Delete, $"{Calendar}/{unid}", "application/json", ct) : throw new ArgumentException("Not an event id.", nameof(unid));
 
     public async Task<byte[]> AttachmentAsync(string unid, string name, CancellationToken ct = default)
     {

@@ -1,0 +1,257 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using ACMail.Core;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace ACMail.Tests;
+
+public sealed class CalendarTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static readonly string Id = new('A', 32);
+    private readonly string _folder = Directory.CreateTempSubdirectory("acmail-test-").FullName;
+    private readonly FakeDomino _domino = new();
+    private readonly MailStore _store;
+    private readonly SyncEngine _sync;
+    private readonly List<string> _log = [];
+
+    public CalendarTests()
+    {
+        _store = new MailStore(Path.Combine(_folder, "mail.db"), RandomNumberGenerator.GetBytes(32));
+        _sync = Engine();
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_folder, true);
+    }
+
+    private SyncEngine Engine() => new(new DominoClient(FakeDomino.Address, "sam", "right", _domino), _store, line => { lock (_log) _log.Add(line); });
+    private CalendarEvent Only => Assert.Single(_store.Events());
+
+    // ---- reading
+
+    private static CalendarEvent? Read(string json, IReadOnlyList<Guest>? guests = null) => EventParser.FromDocument(new(Id, "", false, guests ?? []), JsonNode.Parse(json)!.AsObject());
+
+    [Fact]
+    public void Reads_an_event_whatever_the_case_of_its_items()
+    {
+        var e = Read("""{"SUBJECT":"Plan\\, then print","calendardatetime":"2027-01-13T15:00:00Z","EndDateTime":"2027-01-13T16:30:00Z","AppointmentType":"0","location":"Maple room","Body":"Pick two."}""")!;
+        Assert.Equal(("Plan, then print", "Maple room", "Pick two."), (e.Title, e.Place, e.Notes));
+        Assert.Equal(new EventTime(new(2027, 1, 13, 15, 0, 0, TimeSpan.Zero), new(2027, 1, 13, 16, 30, 0, TimeSpan.Zero)), Assert.Single(e.Times));
+        Assert.True(e is { CanEdit: true, CanDelete: true, HasGuests: false, IsAllDay: false });
+    }
+
+    [Fact]
+    public void An_event_that_repeats_has_every_time_and_is_read_only()
+    {
+        var e = Read("""{"Subject":"Standup","CalendarDateTime":["2027-01-13T15:00:00Z","2027-01-12T15:00:00Z"],"EndDateTime":"2027-01-13T15:15:00Z"}""")!;
+        Assert.Equal([12, 13], e.Times.Select(t => t.Start.Day));
+        Assert.All(e.Times, t => Assert.Equal(TimeSpan.FromMinutes(15), t.End - t.Start));
+        Assert.False(e.CanEdit || e.CanDelete);
+    }
+
+    [Fact]
+    public void All_day_and_meetings_and_events_without_a_time()
+    {
+        var allDay = Read("""{"AppointmentType":"2","CalendarDateTime":"2027-01-13T05:00:00Z","EndDateTime":"2027-01-14T04:59:00Z"}""")!;
+        Assert.True(allDay is { IsAllDay: true, CanEdit: false, CanDelete: true });
+        var meeting = Read("""{"AppointmentType":"3","CalendarDateTime":"2027-01-13T15:00:00Z","Room":"CN=Oak Room/O=Company"}""")!;
+        Assert.True(meeting is { HasGuests: true, CanEdit: false, CanDelete: false, Place: "Oak Room" });
+        Assert.Null(Read("""{"Subject":"No time"}"""));
+    }
+
+    [Fact]
+    public void The_list_gives_guests_but_never_a_time()
+    {
+        JsonObject Entry(string start) => JsonNode.Parse("{\"uid\":\"" + Id.ToLowerInvariant() + "\",\"title\":\"Plan\",\"start\":\"" + start + "\",\"privacy\":\"private\",\"participants\":{"
+            + "\"1\":{\"email\":\"CN=Dana Ruiz/O=Company\",\"participationStatus\":\"needs-action\"},\"2\":{\"name\":\"Lee Park\",\"roles\":{\"chair\":true},\"participationStatus\":\"accepted\"}}}")!.AsObject();
+        var listed = EventParser.Listed(Entry("2027-01-13T10:00:00"))!;
+        Assert.True(listed.Private);
+        Assert.Equal(Id, listed.Unid);
+        Assert.Equal([new("Lee Park", true, "accepted"), new("Dana Ruiz", false, "")], listed.Guests);
+        Assert.Equal(listed.Stamp, EventParser.Listed(Entry("2027-01-13T11:11:11"))!.Stamp);
+        Assert.Null(EventParser.Listed(new JsonObject { ["uid"] = "../x" }));
+    }
+
+    // ---- keeping up with Domino
+
+    [Fact]
+    public async Task Takes_the_times_from_the_events_since_the_list_can_be_wrong()
+    {
+        var entry = new FakeDomino.Entry(1);
+        _domino.Calendar.Add(entry);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(new EventTime(entry.Start, entry.End), Assert.Single(Only.Times));
+        // Not asked again at every check for mail.
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((1, 1), (_domino.CalendarLists.Count, _domino.EventReads));
+    }
+
+    [Fact]
+    public async Task Refresh_brings_changes_and_drops_what_is_gone()
+    {
+        _domino.Calendar.AddRange([new(1), new(2)]);
+        await _sync.SyncOnceAsync(Ct);
+        _domino.Calendar.RemoveAt(0);
+        (_domino.Calendar[0].Title, _domino.Calendar[0].Updated) = ("New name", "2");
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("New name", Only.Title);
+    }
+
+    [Fact]
+    public async Task A_long_calendar_is_read_in_parts_with_mail_in_between()
+    {
+        _domino.Inbox.Add(new(1));
+        for (var n = 0; n < 150; n++) _domino.Calendar.Add(new(n));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((60, 1), (_store.Events().Count, _store.Count(Folder.Inbox)));
+        _domino.Inbox.Add(new(2));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((120, 2), (_store.Events().Count, _store.Count(Folder.Inbox)));
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal((150, 1), (_store.Events().Count, _domino.CalendarLists.Count));
+    }
+
+    [Fact]
+    public async Task Mail_goes_on_when_the_calendar_is_refused_or_an_event_is_broken()
+    {
+        _domino.Inbox.Add(new(1));
+        _domino.RefusesCalendar = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("Body of message 1", _store.Content(1.ToString("X32"))!.Text);
+        _domino.RefusesCalendar = false;
+        _domino.Calendar.AddRange([new(1), new(2)]);
+        _domino.Broken.Add(_domino.Calendar[0].Unid);
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal("Event 2", Only.Title);
+        Assert.DoesNotContain(_log, l => l.Contains("Event"));
+    }
+
+    // ---- the person's own changes
+
+    private static EventDraft Draft(string title = "Plan, print", int hour = 15) => new(title, DateTime.UtcNow.Date.AddDays(3).AddHours(hour), DateTime.UtcNow.Date.AddDays(3).AddHours(hour + 1), "Maple room", "Notes here", true);
+
+    [Fact]
+    public async Task Makes_an_event_in_utc_and_reads_it_back()
+    {
+        var saved = await _sync.SaveEventAsync(null, Draft(), Ct);
+        var sent = Assert.Single(_domino.SavedEvents);
+        Assert.Equal(("UTC", "PT60M", "private"), ((string)sent["timeZone"]!, (string)sent["duration"]!, (string)sent["privacy"]!));
+        Assert.Equal(Draft().Start.ToString("yyyy-MM-ddTHH:mm:ss"), (string)sent["start"]!);
+        Assert.Equal(("Plan, print", "Maple room", "Notes here", true, true), (saved.Title, saved.Place, saved.Notes, saved.Private, saved.CanEdit));
+        Assert.Equal(Draft().Start, Only.Times[0].Start);
+    }
+
+    [Fact]
+    public async Task Own_changes_stay_while_dominos_list_is_behind()
+    {
+        _domino.ListLags = true;
+        var saved = await _sync.SaveEventAsync(null, Draft(), Ct);
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Equal(saved.Unid, Only.Unid);
+        await _sync.SaveEventAsync(saved, Draft("Later", 17), Ct);
+        Assert.Equal(("Later", Draft(hour: 17).Start), (Only.Title, Only.Times[0].Start));
+        Assert.Single(_domino.Calendar);
+        await _sync.DeleteEventAsync(Only, Ct);
+        Assert.Empty(_store.Events());
+        Assert.Empty(_domino.Calendar);
+    }
+
+    [Fact]
+    public async Task A_deleted_event_still_in_the_list_does_not_come_back()
+    {
+        _domino.Calendar.Add(new(1));
+        await _sync.SyncOnceAsync(Ct);
+        var entry = _domino.Calendar[0];
+        await _sync.DeleteEventAsync(Only, Ct);
+        _domino.Calendar.Add(entry);
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.Empty(_store.Events());
+    }
+
+    [Fact]
+    public async Task A_change_domino_refuses_changes_nothing_here()
+    {
+        _domino.Calendar.Add(new(1));
+        await _sync.SyncOnceAsync(Ct);
+        var before = Only;
+        _domino.Before = r => r.Method == HttpMethod.Put || r.Method == HttpMethod.Delete ? new(HttpStatusCode.InternalServerError) : null;
+        await Assert.ThrowsAsync<DominoException>(() => _sync.SaveEventAsync(before, Draft(), Ct));
+        await Assert.ThrowsAsync<DominoException>(() => _sync.DeleteEventAsync(before, Ct));
+        Assert.Equal("Event 1", Only.Title);
+    }
+
+    [Fact]
+    public async Task Never_changes_or_deletes_a_meeting()
+    {
+        _domino.Calendar.Add(new(1) { Kind = "3" });
+        await _sync.SyncOnceAsync(Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sync.SaveEventAsync(Only, Draft(), Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sync.DeleteEventAsync(Only, Ct));
+        Assert.Single(_domino.Calendar);
+    }
+
+    [Fact]
+    public async Task Starting_over_drops_the_calendar()
+    {
+        await _sync.SaveEventAsync(null, Draft(), Ct);
+        _store.StartOver();
+        Assert.Empty(_store.Events());
+    }
+
+    // ---- what is on show
+
+    private static readonly DateTime Day = new(2027, 1, 13);
+    private static CalendarEvent At(string title, double from, double to, string place = "", string notes = "", params Guest[] guests) =>
+        new(title, EventKind.Appointment, title, [new(Day.AddHours(from), Day.AddHours(to))], place, notes, false, guests);
+
+    [Fact]
+    public void Between_takes_what_touches_the_days()
+    {
+        CalendarEvent[] events = [At("late", 22, 24), At("over", 23, 25), At("next", 24, 25), At("moment", 9, 9), At("before", -2, 0)];
+        Assert.Equal(["moment", "late", "over"], Agenda.Between(events, Day, Day.AddDays(1)).Select(o => o.Event.Title));
+        Assert.Equal(["over", "next"], Agenda.Between(events, Day.AddDays(1), Day.AddDays(2)).Select(o => o.Event.Title));
+        var late = Agenda.Between(events, Day, Day.AddDays(1))[1];
+        Assert.True(late.IsOn(Day) && !late.IsOn(Day.AddDays(1)));
+    }
+
+    [Fact]
+    public void Search_has_what_is_coming_first_and_says_where_it_was_found()
+    {
+        CalendarEvent[] events =
+        [
+            At("Vendor visit", -48, -47, "Front office", "First line\nWe should all bring the printer list along"), At("Label printer swap", 72, 73), At("Label printer plan", 10, 11, "Maple room"),
+            At("Printer budget", -72, -71), At("Blueprint", 12, 13), At("Review", 30, 31, guests: new Guest("Paula Printer", false, ""))
+        ];
+        Assert.Equal(["Label printer plan", "Review", "Label printer swap", "Vendor visit", "Printer budget"], Agenda.Search(events, " PRINT ", Day.AddHours(10.5)).Select(o => o.Event.Title));
+        Assert.Equal("Maple room", Agenda.Where(events[2], "printer"));
+        Assert.Equal("With Paula Printer", Agenda.Where(events[5], "printer"));
+        var where = Agenda.Where(events[0], "printer");
+        Assert.True(where.StartsWith("Notes: ...") && where.EndsWith("printer list along"), where);
+        Assert.Empty(Agenda.Search(events, " - ", Day));
+    }
+
+    [Fact]
+    public void Overlapping_events_share_the_width()
+    {
+        CalendarEvent[] events = [At("a", 13, 14.5), At("b", 14, 15), At("c", 14.5, 15.5), At("alone", 16, 17), At("short", 18, 18), At("after", 18.25, 19)];
+        var placed = Agenda.SideBySide(Agenda.Between(events, Day, Day.AddDays(1)), TimeSpan.FromMinutes(30)).Select(p => (p.Event.Event.Title, p.Column, p.Columns));
+        Assert.Equal([("a", 0, 2), ("b", 1, 2), ("c", 0, 2), ("alone", 0, 1), ("short", 0, 2), ("after", 1, 2)], placed);
+    }
+
+    [Theory]
+    [InlineData("9", 9, 0)] [InlineData("9:30", 9, 30)] [InlineData("930", 9, 30)] [InlineData("2 pm", 14, 0)] [InlineData("2", 14, 0)] [InlineData("14:15", 14, 15)]
+    [InlineData("12 am", 0, 0)] [InlineData("12p", 12, 0)] [InlineData("10:00 AM", 10, 0)] [InlineData("6 a.m.", 6, 0)] [InlineData("06:00", 6, 0)] [InlineData("0", 0, 0)]
+    public void Reads_times_as_people_type_them(string typed, int hour, int minute) => Assert.Equal(new TimeSpan(hour, minute, 0), Agenda.Time(typed));
+
+    [Theory]
+    [InlineData("")] [InlineData("noon")] [InlineData("25")] [InlineData("9:75")] [InlineData("13 pm")] [InlineData("1:2:3")] [InlineData("am")] [InlineData("9:3")]
+    public void Refuses_what_is_not_a_time(string typed) => Assert.Null(Agenda.Time(typed));
+}

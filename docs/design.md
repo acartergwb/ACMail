@@ -195,10 +195,16 @@ the trash is looked at too.
 
 It is kept in the same encrypted file as the mail.
 
-An invitation is answered with `calendarresponse`, and Domino tells the organizer. The document is
-read again after that, since only that shows whether the answer was kept. An answer that may have
-been sent is never sent again by itself. A new time for a meeting and a series are left to Notes:
-what the API does with an answer to those hasn't been tried.
+An invitation is answered with `calendarresponse`, and Domino tells the organizer. The same call
+changes an answer given before. The document is read again after that, since only that shows
+whether the answer was kept: its `NoticeType` becomes A for accepted. An answer that may have been
+sent is never sent again by itself. A new time for a meeting is answered by the id of its own
+document, so that it can't be taken for an answer to the whole series. Answering a series is one
+answer for all of its dates.
+
+Only the organizer is told who hasn't answered, so guests see no "No reply yet" beside each other.
+
+The app never sends anyone to Notes. What it can't do yet, it says so.
 
 A reminder comes some minutes before an event, once for each time of it, and again if it is moved.
 It is a Windows notification from ACMail itself, so it needs ACMail to be running. Unlike new mail

@@ -71,22 +71,49 @@ public partial class CalendarView : UserControl
     /// <summary>An answer is on its way. Another one must wait.</summary>
     public bool IsAnswering { set { _answering = value; if (IsVisible) Draw(); } }
 
-    /// <summary>What is known about an event, with the answers to give when it is an invitation.</summary>
-    private StackPanel About(Occurrence o)
+    /// <summary>
+    /// What is known about an event, which scrolls when it is long, over the answers to give, which are always in sight.
+    /// </summary>
+    private DockPanel About(Occurrence o, Thickness edge)
     {
-        var lines = EventDetails.Lines(o, Me);
-        if (!o.Event.CanAnswer || !Agenda.IsComing(o, DateTime.Now)) return lines;
-        var answers = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0), IsEnabled = !_answering };
+        var about = new DockPanel();
+        if (o.Event.CanAnswer && Agenda.IsComing(o, DateTime.Now))
+        {
+            var answers = Answers(o);
+            answers.Margin = new Thickness(edge.Left, 14, edge.Right, edge.Bottom);
+            DockPanel.SetDock(answers, Dock.Bottom);
+            about.Children.Add(answers);
+            edge.Bottom = 0;
+        }
+        about.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Padding = edge, Content = EventDetails.Lines(o, Me) });
+        return about;
+    }
+
+    private StackPanel Answers(Occurrence o)
+    {
+        var e = o.Event;
+        var said = e.Answer switch { "accepted" => "You accepted this.", "tentative" => "You answered maybe.", _ when e.Moved => "This meeting has a new time.", _ => "" };
+        // One answer goes for all of them.
+        if (e.Times.Count > 1) said = (said + $" Your answer is for all {e.Times.Count} dates.").Trim();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, IsEnabled = !_answering };
         foreach (var (name, answer) in new[] { ("Accept", "accepted"), ("Maybe", "tentative"), ("Decline", "declined") })
         {
-            var main = answer == "accepted";
+            if (answer == e.Answer) continue;
+            var main = answer == "accepted" && e.Answer == "";
             var button = new Button { Content = name, Style = (Style)FindResource(main ? "Primary" : "Flat"), Height = 36, MinWidth = 88, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 8, 0) }.Named(name);
             if (!main) button.SetResourceReference(BackgroundProperty, "Raised");
             button.Click += (_, _) => { ClosePop(); AnswerAsked?.Invoke(o, answer); };
-            answers.Children.Add(button);
+            buttons.Children.Add(button);
         }
-        lines.Children.Add(answers);
-        return lines;
+        var part = new StackPanel();
+        if (said != "")
+        {
+            var note = Words(said, e.Answer == "accepted" ? "Accent" : "Second");
+            (note.TextWrapping, note.Margin) = (TextWrapping.Wrap, new Thickness(0, 0, 0, 8));
+            part.Children.Add(note);
+        }
+        part.Children.Add(buttons);
+        return part;
     }
 
     private static Visibility When(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -375,7 +402,10 @@ public partial class CalendarView : UserControl
         DockPanel.SetDock(buttons, Dock.Right);
         var title = new TextBlock { Text = TitleOf(o.Event), FontSize = narrow ? 20 : 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 18), Children = { buttons, title } };
-        DetailsSide.Child = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Padding = narrow ? new Thickness(20, 20, 20, 20) : new Thickness(32, 24, 32, 24), Content = new StackPanel { Children = { head, About(o) } } };
+        var edge = narrow ? 20 : 32;
+        head.Margin = new Thickness(edge, narrow ? 20 : 24, edge, 18);
+        DockPanel.SetDock(head, Dock.Top);
+        DetailsSide.Child = new DockPanel { VerticalAlignment = VerticalAlignment.Top, Children = { head, About(o, new Thickness(edge, 0, edge, 24)) } };
 
         Button NewButton()
         {
@@ -434,6 +464,12 @@ public partial class CalendarView : UserControl
 
     private void OpenPop(FrameworkElement from, Occurrence o, bool under = false)
     {
+        // The calendar may have been drawn anew between the press and now.
+        if (!All.IsAncestorOf(from))
+        {
+            if (Find(o) is not { } now || Block(now) is not { } drawn) return;
+            (from, o) = (drawn, now);
+        }
         ClosePop();
         _open = o;
         (from as Button)?.SetResourceReference(BorderBrushProperty, "Accent");
@@ -468,7 +504,7 @@ public partial class CalendarView : UserControl
         var title = new TextBlock { Text = TitleOf(o.Event), FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 4, 0) };
         var head = new DockPanel { Margin = new Thickness(18, 14, 12, 10), Children = { buttons, title } };
         DockPanel.SetDock(head, Dock.Top);
-        PopInside.Child = new DockPanel { Children = { head, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Padding = new Thickness(18, 0, 18, 18), Content = About(o) } } };
+        PopInside.Child = new DockPanel { Children = { head, About(o, new Thickness(18, 0, 18, 18)) } };
 
         static Button Small(string name, string icon, Action pressed)
         {

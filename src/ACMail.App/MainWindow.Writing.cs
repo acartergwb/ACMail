@@ -92,7 +92,7 @@ public partial class MainWindow
             {
                 var draft = OutgoingMail.FromDraft(message.Subject, content, files);
                 StartCompose(draft, false, 0, message.Unid);
-                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("Notes saved these by name only, so add them again: " + lost);
+                if (WithoutAddress(content.To, content.Cc, content.Bcc) is { Length: > 0 } lost) _compose!.Warn("These were saved by name only, without an address, so add them again: " + lost);
             }
         }
         catch (OperationCanceledException) { }

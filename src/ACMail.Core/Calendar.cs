@@ -14,13 +14,14 @@ public enum EventKind { Appointment, Anniversary, AllDay, Meeting, Reminder }
 
 /// <summary>Something on the calendar. One that repeats has a time for each time it happens.</summary>
 /// <param name="Unanswered">An invitation the person hasn't answered. Domino keeps those with the mail.</param>
+/// <param name="Answer">What the person answered: "accepted", "tentative", or empty when they weren't invited or haven't answered.</param>
 /// <param name="Moved">It is about a new time for a meeting there was an invitation for before.</param>
-public sealed record CalendarEvent(string Unid, EventKind Kind, string Title, IReadOnlyList<EventTime> Times, string Place, string Notes, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false, bool Moved = false)
+public sealed record CalendarEvent(string Unid, EventKind Kind, string Title, IReadOnlyList<EventTime> Times, string Place, string Notes, bool Private, IReadOnlyList<Guest> Guests, bool Unanswered = false, bool Moved = false, string Answer = "")
 {
     [JsonIgnore] public bool IsAllDay => Kind is EventKind.Anniversary or EventKind.AllDay;
     [JsonIgnore] public bool HasGuests => Unanswered || Kind == EventKind.Meeting || Guests.Any(g => !g.IsOrganizer);
-    /// <summary>Not a new time, or a series: what an answer to those does on Domino isn't known well enough.</summary>
-    [JsonIgnore] public bool CanAnswer => Unanswered && !Moved && Times.Count == 1;
+    /// <summary>For the first time, or with another answer than before.</summary>
+    [JsonIgnore] public bool CanAnswer => Unanswered || Answer != "";
     /// <summary>Deleting a meeting would not tell its guests, and deleting one that repeats could take all of it.</summary>
     [JsonIgnore] public bool CanDelete => !HasGuests && Times.Count == 1;
     /// <summary>Domino's API has no way to say that an event is all day, so one of those would lose that.</summary>
@@ -76,7 +77,7 @@ public static class EventParser
         // The subject of an invitation can say "Invitation:" and the time as well, also after it was answered.
         var (title, topic) = (Item(document, "Subject"), Item(document, "Topic"));
         if (topic != "" && (listed.Unanswered || title.Contains(": " + topic, StringComparison.Ordinal))) title = topic;
-        return new(listed.Unid, kind, Plain(title), times, Plain(place), Plain(MessageParser.FromDocument(document).Text.Trim()), listed.Private, listed.Guests, listed.Unanswered, listed.Moved);
+        return new(listed.Unid, kind, Plain(title), times, Plain(place), Plain(MessageParser.FromDocument(document).Text.Trim()), listed.Private, listed.Guests, listed.Unanswered, listed.Moved, listed.Unanswered ? "" : AnswerIn(document));
     }
 
     /// <summary>A room is written with where it is: "Oak room/Main office@Company".</summary>
@@ -119,6 +120,10 @@ public static class EventParser
 
     /// <summary>Whether the document is an invitation that still waits for an answer.</summary>
     public static bool IsWaiting(JsonObject document) => Item(document, "Form").Equals("Notice", StringComparison.OrdinalIgnoreCase) && Item(document, "NoticeType") is "I" or "U" && Item(document, "RespActTaken") != "1";
+    /// <summary>A meeting someone was invited to keeps their answer. One they made themself has none.</summary>
+    private static string AnswerIn(JsonObject document) => !Item(document, "Form").Equals("Appointment", StringComparison.OrdinalIgnoreCase) ? ""
+        : Item(document, "NoticeType") switch { "" or "I" or "U" or "C" or "R" => "", "A" => "accepted", _ => "tentative" };
+
     public static bool IsDeclined(JsonObject document) => Item(document, "NoticeType") == "R" || Dates(document, "CalendarDateTime").Count == 0;
 
     private static bool IsUnid(string text) => text.Length == 32 && text.All(char.IsAsciiHexDigit);

@@ -35,11 +35,12 @@ public partial class MainWindow
 
     // ---- starting
 
-    private void OnNew(object sender, ExecutedRoutedEventArgs e) => NewMessage();
+    private void OnNew(object sender, ExecutedRoutedEventArgs e) { if (_inCalendar) NewEvent(Calendar.Day); else NewMessage(); }
 
     public async void NewMessage()
     {
         CloseMenu();
+        ShowSide(false);
         await CloseComposeAsync();
         StartCompose(OutgoingMail.New(_data.Signature), false);
     }

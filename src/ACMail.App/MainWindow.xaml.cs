@@ -83,6 +83,7 @@ public partial class MainWindow : Window
         OwnFolders.ItemsSource = _ownRows;
 
         _toastTimer.Tick += (_, _) => HideToast();
+        StartCalendar();
 
         Loaded += async (_, _) =>
         {
@@ -158,7 +159,11 @@ public partial class MainWindow : Window
     private void ShowUpdate()
     {
         // Needs a window that has been on screen. One that starts hidden gets it when it is opened.
-        if (App.UpdateReady is { } version && _update == null && new WindowInteropHelper(this).Handle != 0) _update = new TitleButton(this, "Restart to update", $"Version {version} is ready", Update);
+        if (App.UpdateReady is { } version && _update == null && new WindowInteropHelper(this).Handle != 0)
+        {
+            _update = new TitleButton(this, "Restart to update", "Update", $"Version {version} is ready", Update);
+            Arrange();
+        }
     }
 
     private void Update()
@@ -174,6 +179,7 @@ public partial class MainWindow : Window
         _sync.Moved += (folder, unids, read) => Dispatcher.InvokeAsync(() => OnMoved(folder, unids, read));
         _sync.StatusChanged += status => Dispatcher.InvokeAsync(() => Show(status));
         _sync.MailChanged += () => Dispatcher.InvokeAsync(async () => { await ReloadAsync(); if (_shown == null) await ShowOpenAsync(); });
+        _sync.CalendarChanged += () => Dispatcher.InvokeAsync(LoadEventsAsync);
         try { await Task.Run(() => _sync.RunAsync(_closing.Token)); }
         catch (Exception e)
         {
@@ -211,7 +217,7 @@ public partial class MainWindow : Window
         if (!RefreshButton.IsEnabled) return;
         _sync.Refresh();
         // The inbox and drafts are part of every full check. Another list on show is fetched here.
-        if (IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
+        if (!_inCalendar && IsFetched(_folder) && _folder != Folder.Drafts) await FetchListAsync(0);
     }
 
     // ---- lists
@@ -244,6 +250,7 @@ public partial class MainWindow : Window
         });
         if (load != _loads) return;
         ShowCount(fresh);
+        if (_switch != null) _switch.Unread = folders[0].Count;
         ShowFolderName();
         ShowFilter();
         _filling = true;
@@ -366,6 +373,7 @@ public partial class MainWindow : Window
     /// <summary>Goes to the message a notification was about, or to the inbox when it was about several.</summary>
     public async void OpenAlerted()
     {
+        ShowSide(false);
         var unid = _alerted;
         // A rule may have moved it by now.
         (_folder, _filter) = (unid != null && HomeOf(unid) is { } home ? home : Folder.Inbox, MailFilter.None);
@@ -388,6 +396,7 @@ public partial class MainWindow : Window
     private async void OnFind(object sender, ExecutedRoutedEventArgs e)
     {
         CloseMenu();
+        if (_inCalendar) { Calendar.Find(); return; }
         if (_shared && PaneOpen) await GoBackAsync();
         SearchBox.Focus();
         SearchBox.SelectAll();

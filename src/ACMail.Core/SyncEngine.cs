@@ -110,6 +110,10 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
     private DateTime _lastCalendar = DateTime.MinValue, _lastWholeCalendar = DateTime.MinValue;
     private bool _moreEvents;
+    /// <summary>Domino doesn't give out this person's calendar.</summary>
+    public bool CalendarRefused { get; private set; }
+    /// <summary>The whole calendar has been read since ACMail started.</summary>
+    public bool CalendarRead { get; private set; }
     private int _eventsRead;
     private readonly Queue<ListedEvent> _toRead = [];
     private readonly ConcurrentDictionary<string, DateTime> _ownEvents = [];
@@ -140,7 +144,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
             foreach (var e in listed.Where(e => !here.TryGetValue(e.Unid, out var known) || known.Stamp != e.Stamp || (whole && known.Starts > now - JustPast && known.Starts < now + Soon))) _toRead.Enqueue(e);
             if (gone.Count > 0) CalendarChanged?.Invoke();
         }
-        if (_toRead.Count == 0) return false;
+        if (_toRead.Count == 0) { TellCalendar(true); return false; }
 
         Report(SyncState.Working, "Syncing...");
         var batch = new List<ListedEvent>();
@@ -161,7 +165,15 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
         if (_toRead.Count > 0) return true;
         log($"calendar: {_eventsRead} events read");
         _eventsRead = 0;
+        TellCalendar(true);
         return false;
+    }
+
+    private void TellCalendar(bool read)
+    {
+        if (CalendarRefused == !read && CalendarRead == (CalendarRead || read)) return;
+        (CalendarRefused, CalendarRead) = (!read, CalendarRead || read);
+        CalendarChanged?.Invoke();
     }
 
     /// <summary>
@@ -172,7 +184,14 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
     {
         if (old is { CanEdit: false }) throw new InvalidOperationException("This event can't be changed here.");
         if (old != null) _ownEvents[old.Unid] = DateTime.UtcNow;
-        var unid = await domino.SaveEventAsync(old?.Unid, draft, ct);
+        string unid;
+        try { unid = await domino.SaveEventAsync(old?.Unid, draft, ct); }
+        catch (DominoException e) when (old == null && e.MayBeDone)
+        {
+            // Trying again could make a second one.
+            _lastCalendar = DateTime.MinValue;
+            throw new DominoException(e.Problem, "Domino didn't answer, so this may have been saved. Check your calendar before you try again.") { MayBeDone = true };
+        }
         _ownEvents[unid] = DateTime.UtcNow;
         var saved = new CalendarEvent(unid, EventKind.Appointment, draft.Title, [new(draft.Start, draft.End)], draft.Place, draft.Notes, draft.Private, []);
         try { saved = await domino.EventAsync(new(unid, "", draft.Private, []), ct) ?? saved; }
@@ -267,7 +286,7 @@ public sealed class SyncEngine(DominoClient domino, MailStore store, Action<stri
 
         // The same goes for the first copy of a long calendar.
         try { _moreEvents = await FetchCalendarAsync(ct); }
-        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { _moreEvents = false; log($"calendar refused: {e.Problem}"); }
+        catch (DominoException e) when (e.Problem is DominoProblem.Refused or DominoProblem.NotDomino) { _moreEvents = false; log($"calendar refused: {e.Problem}"); TellCalendar(false); }
         if (_moreEvents) return;
 
         var safe = await CheckDownloadingKeepsUnreadAsync(newest, ct);

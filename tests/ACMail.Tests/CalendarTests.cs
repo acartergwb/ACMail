@@ -254,4 +254,48 @@ public sealed class CalendarTests : IDisposable
     [Theory]
     [InlineData("")] [InlineData("noon")] [InlineData("25")] [InlineData("9:75")] [InlineData("13 pm")] [InlineData("1:2:3")] [InlineData("am")] [InlineData("9:3")]
     public void Refuses_what_is_not_a_time(string typed) => Assert.Null(Agenda.Time(typed));
+
+    // ---- in words
+
+    [Fact]
+    public void Says_days_and_times_the_short_way()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("en-US");
+            string Hours(double from, double to) => EventWords.Hours(Day.AddHours(from), Day.AddHours(to));
+            Assert.Equal(("10 - 11:30 AM", "11 AM - 1 PM", "9:15 AM", "11 PM - 12 AM"), (Hours(10, 11.5), Hours(11, 13), Hours(9.25, 9.25), Hours(23, 24)));
+            Assert.Equal(("January 11 - 15, 2027", "January 29 - February 2, 2027", "December 28, 2026 - January 1, 2027", "Jan 11 - 15"),
+                (EventWords.Range(Day.AddDays(-2), Day.AddDays(2)), EventWords.Range(new(2027, 1, 29), new(2027, 2, 2)), EventWords.Range(new(2026, 12, 28), new(2027, 1, 1)), EventWords.Range(Day.AddDays(-2), Day.AddDays(2), true)));
+            Assert.Equal("11 PM - 12 AM", EventWords.Hours(new Occurrence(At("a", 23, 24), Day.AddHours(23), Day.AddHours(24))));
+            Assert.Equal("All day", EventWords.Hours(new Occurrence(At("a", 0, 24) with { Kind = EventKind.AllDay }, Day, Day.AddDays(1))));
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+            Assert.Equal("10:00 - 13:30", Hours(10, 13.5));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+    }
+
+    [Fact]
+    public async Task Says_when_a_new_event_may_have_been_saved()
+    {
+        _domino.Before = r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath.Contains("calendar") ? throw new TaskCanceledException() : null;
+        var problem = await Assert.ThrowsAsync<DominoException>(() => _sync.SaveEventAsync(null, Draft(), Ct));
+        Assert.True(problem.MayBeDone);
+        Assert.Contains("may have been saved", problem.Message);
+        _domino.Before = r => throw new HttpRequestException(HttpRequestError.ConnectionError);
+        Assert.False((await Assert.ThrowsAsync<DominoException>(() => _sync.SaveEventAsync(null, Draft(), Ct))).MayBeDone);
+    }
+
+    [Fact]
+    public async Task Knows_when_the_calendar_is_refused()
+    {
+        _domino.RefusesCalendar = true;
+        await _sync.SyncOnceAsync(Ct);
+        Assert.True(_sync is { CalendarRefused: true, CalendarRead: false });
+        _domino.RefusesCalendar = false;
+        _sync.Refresh();
+        await _sync.SyncOnceAsync(Ct);
+        Assert.True(_sync is { CalendarRefused: false, CalendarRead: true });
+    }
 }

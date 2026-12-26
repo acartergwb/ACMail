@@ -175,3 +175,34 @@ public static class Agenda
         return new TimeSpan(hour, minute, 0);
     }
 }
+
+/// <summary>Days and times in words, the short way: "10 - 11:30 AM".</summary>
+public static class EventWords
+{
+    private static CultureInfo Here => CultureInfo.CurrentCulture;
+    private static bool HasHalves => Here.DateTimeFormat.ShortTimePattern.Contains('t');
+
+    public static string Clock(DateTime time) => !HasHalves ? time.ToString("t", Here) : time.ToString(time.Minute == 0 ? "h tt" : "h:mm tt", Here);
+
+    public static string Hours(DateTime start, DateTime end) => start == end ? Clock(start)
+        : (HasHalves && start.Date == end.Date && start.Hour < 12 == end.Hour < 12 ? start.ToString(start.Minute == 0 ? "%h" : "h:mm", Here) : Clock(start)) + " - " + Clock(end);
+
+    /// <param name="brief">With the names of the day and the month cut short.</param>
+    public static string Day(DateTime day, bool brief = false) => day.ToString(brief ? "ddd, MMM d" : "dddd, MMMM d", Here) + (day.Year == DateTime.Today.Year ? "" : day.ToString(", yyyy", Here));
+
+    public static string Hours(Occurrence o)
+    {
+        var last = o.End > o.Start ? o.End.AddTicks(-1).Date : o.Start.Date;
+        if (o.Event.IsAllDay) return last == o.Start.Date ? "All day" : "All day, until " + Day(last);
+        return last == o.Start.Date ? Hours(o.Start, o.End) : $"{Clock(o.Start)} - {Day(o.End)}, {Clock(o.End)}";
+    }
+
+    public static string When(Occurrence o) => $"{Day(o.Start)}, {Hours(o)}";
+
+    /// <summary>From one day to another, without saying a month or year twice.</summary>
+    public static string Range(DateTime first, DateTime last, bool brief = false)
+    {
+        string month = brief ? "MMM d" : "MMMM d", year = brief ? "" : ", yyyy";
+        return first.ToString(first.Year == last.Year || brief ? month : month + year, Here) + " - " + last.ToString((first.Month == last.Month ? "%d" : month) + year, Here);
+    }
+}

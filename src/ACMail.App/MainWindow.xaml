@@ -55,6 +55,8 @@
     <KeyBinding Key="F5" Command="NavigationCommands.Refresh"/>
     <KeyBinding Key="N" Modifiers="Control" Command="ApplicationCommands.New"/>
     <KeyBinding Key="Escape" Command="NavigationCommands.BrowseBack"/>
+    <KeyBinding Key="D1" Modifiers="Control" Command="{x:Static local:MainWindow.ShowMailSide}"/>
+    <KeyBinding Key="D2" Modifiers="Control" Command="{x:Static local:MainWindow.ShowCalendarSide}"/>
   </Window.InputBindings>
   <Window.CommandBindings>
     <CommandBinding Command="ApplicationCommands.Find" Executed="OnFind"/>
@@ -64,6 +66,8 @@
     <CommandBinding Command="NavigationCommands.BrowseBack" Executed="OnBack" CanExecute="CanGoBack"/>
     <CommandBinding Command="ApplicationCommands.SelectAll" Executed="OnPickAll" CanExecute="CanPickAll"/>
     <CommandBinding Command="ApplicationCommands.Undo" Executed="OnUndo" CanExecute="CanUndo"/>
+    <CommandBinding Command="{x:Static local:MainWindow.ShowMailSide}" Executed="OnMailSide"/>
+    <CommandBinding Command="{x:Static local:MainWindow.ShowCalendarSide}" Executed="OnCalendarSide"/>
   </Window.CommandBindings>
   <!--
     The sidebar and the message sit on the window's own color. The mail list and the bar over the message are one raised shape.
@@ -76,6 +80,15 @@
 
     <Decorator x:Name="SideSlot" Grid.RowSpan="3">
     <DockPanel x:Name="SideBar" Margin="10,12,10,10">
+      <DockPanel x:Name="SettingsRow" DockPanel.Dock="Bottom" Margin="10,8,2,0">
+        <Button x:Name="SettingsButton" DockPanel.Dock="Right" Click="OnSettings" ToolTip="Settings" AutomationProperties.Name="Settings" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}"><local:Icon Data="{StaticResource IconSettings}"/></Button>
+        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="OnRefresh" ToolTip="Check for mail now (F5)" AutomationProperties.Name="Check for mail now" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}">
+          <local:Icon x:Name="RefreshIcon" Data="{StaticResource IconRefresh}" RenderTransformOrigin=".5,.5"><local:Icon.RenderTransform><RotateTransform/></local:Icon.RenderTransform></local:Icon>
+        </Button>
+        <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+      <Grid>
+      <DockPanel x:Name="MailSide">
       <Button x:Name="NewButton" DockPanel.Dock="Top" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="36" Margin="0,0,0,14" ToolTip="Ctrl+N" AutomationProperties.Name="New message">
         <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconWrite}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="New message"/></StackPanel>
       </Button>
@@ -85,17 +98,18 @@
         <Button x:Name="NewFolderButton" DockPanel.Dock="Right" Click="OnNewFolder" ToolTip="New folder" AutomationProperties.Name="New folder" Style="{StaticResource IconOnly}" Width="30" Height="30"><local:Icon Data="{StaticResource IconPlus}" Width="16" Height="16"/></Button>
         <TextBlock Text="Your folders" Style="{StaticResource Quiet}" VerticalAlignment="Center"/>
       </DockPanel>
-      <DockPanel x:Name="SettingsRow" DockPanel.Dock="Bottom" Margin="10,8,2,0">
-        <Button x:Name="SettingsButton" DockPanel.Dock="Right" Click="OnSettings" ToolTip="Settings" AutomationProperties.Name="Settings" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}"><local:Icon Data="{StaticResource IconSettings}"/></Button>
-        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="OnRefresh" ToolTip="Check for mail now (F5)" AutomationProperties.Name="Check for mail now" Style="{StaticResource IconOnly}" Width="32" Height="32" VerticalAlignment="Bottom" Foreground="{DynamicResource Second}">
-          <local:Icon x:Name="RefreshIcon" Data="{StaticResource IconRefresh}" RenderTransformOrigin=".5,.5"><local:Icon.RenderTransform><RotateTransform/></local:Icon.RenderTransform></local:Icon>
-        </Button>
-        <TextBlock x:Name="Status" Style="{StaticResource Quiet}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-      </DockPanel>
       <Grid>
         <ListBox x:Name="OwnFolders" VirtualizingPanel.ScrollUnit="Pixel" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="OnFolder" PreviewMouseLeftButtonUp="OnFolderClick" PreviewKeyDown="OnPickAllKey" KeyDown="OnFolderKey" PreviewMouseRightButtonDown="OnRowRightDown" ContextMenuOpening="OnFolderMenu" AutomationProperties.Name="Your folders"
                  HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource FolderContainer}" ItemTemplate="{StaticResource FolderRow}"/>
         <TextBlock x:Name="NoFolders" Style="{StaticResource Quiet}" Text="Press + to make your first one." TextWrapping="Wrap" Margin="10,4" Visibility="Collapsed"/>
+      </Grid>
+      </DockPanel>
+      <StackPanel x:Name="CalendarSide" Visibility="Collapsed">
+        <Button x:Name="NewEventButton" Command="ApplicationCommands.New" Style="{StaticResource Primary}" Height="36" Margin="0,0,0,14" ToolTip="Ctrl+N" AutomationProperties.Name="New event">
+          <StackPanel Orientation="Horizontal"><local:Icon Data="{StaticResource IconPlus}" Width="17" Height="17" Margin="0,0,8,0"/><TextBlock Text="New event"/></StackPanel>
+        </Button>
+        <local:MonthPicker x:Name="MonthDays"/>
+      </StackPanel>
       </Grid>
     </DockPanel>
     </Decorator>
@@ -285,6 +299,8 @@
         <ContentControl x:Name="ComposeSlot" Focusable="False" Visibility="Collapsed"/>
       </Grid>
     </Grid>
+
+    <local:CalendarView x:Name="Calendar" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="1,0,0,0" Visibility="Collapsed"/>
 
     <!-- The borders that can be dragged. They keep to the left of the message, since the browser would take the mouse. -->
     <Thumb x:Name="SideEdge" Grid.RowSpan="3" HorizontalAlignment="Right" Width="6" Style="{StaticResource Edge}" DragDelta="OnEdgeDrag" DragCompleted="OnEdgeEnd" KeyDown="OnEdgeKey" AutomationProperties.Name="Resize folders"/>

@@ -12,6 +12,8 @@ public enum DominoProblem { Unreachable, NotTrusted, NotDomino, WrongPassword, R
 public sealed class DominoException(DominoProblem problem, string message) : Exception(message)
 {
     public DominoProblem Problem { get; } = problem;
+    /// <summary>The request may have reached Domino, so what it asked for may be done.</summary>
+    public bool MayBeDone { get; init; }
 }
 
 /// <summary>A place mail is kept. <see cref="Id"/> is Domino's own id for a person's folder.</summary>
@@ -336,7 +338,8 @@ public sealed class DominoClient : IDisposable
         }
         catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.");
+            throw new DominoException(DominoProblem.Unreachable, "Can't reach Domino. Check the address and your network connection.")
+                { MayBeDone = e is not HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError } };
         }
     }
 

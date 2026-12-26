@@ -441,6 +441,17 @@ public sealed class CalendarTests : IDisposable
     }
 
     [Fact]
+    public void Reminds_of_what_is_about_to_start()
+    {
+        CalendarEvent[] events = [At("going on", 9, 11), At("soon", 10.1, 11), At("on the dot", 10 + 1 / 6d, 11), At("later", 10.5, 11), At("asked", 10.1, 11) with { Unanswered = true }, At("all day", 0, 24) with { Kind = EventKind.AllDay }];
+        IEnumerable<string> At10(int minutes) => Agenda.Upcoming(events, Day.AddHours(10), TimeSpan.FromMinutes(minutes)).Select(o => o.Event.Title);
+        Assert.Equal(["soon", "on the dot"], At10(10));
+        Assert.Equal(["soon", "on the dot", "later"], At10(30));
+        Assert.Empty(At10(0));
+        Assert.Equal(("In 10 minutes", "In 10 minutes", "In 1 minute"), (EventWords.Until(Day.AddMinutes(10), Day), EventWords.Until(Day.AddMinutes(10), Day.AddSeconds(19)), EventWords.Until(Day.AddSeconds(20), Day)));
+    }
+
+    [Fact]
     public void Search_has_what_is_coming_first_and_says_where_it_was_found()
     {
         CalendarEvent[] events =

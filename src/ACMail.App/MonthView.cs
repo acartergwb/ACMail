@@ -21,7 +21,7 @@ internal sealed class MonthView : DockPanel
     {
         for (var i = 0; i < 7; i++)
         {
-            var name = Words(CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)((i + 1) % 7)), "Second");
+            var name = Words("", "Second");
             name.Margin = new Thickness(12, 3, 4, 3);
             _names.Children.Add(name);
         }
@@ -37,6 +37,7 @@ internal sealed class MonthView : DockPanel
     public void Fill(DateTime month, IReadOnlyList<Occurrence> events, DateTime today, (string, DateTime)? open, Action<FrameworkElement, Occurrence> pressed)
     {
         month = new DateTime(month.Year, month.Month, 1);
+        for (var i = 0; i < 7; i++) ((TextBlock)_names.Children[i]).Text = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName(Weeks.Days[i]);
         _weeks = Weeks.In(month);
         _cells.Rows = _weeks;
         _fill = Draw;

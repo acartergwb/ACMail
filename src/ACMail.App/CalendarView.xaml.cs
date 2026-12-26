@@ -25,16 +25,16 @@ public sealed record EventRow(Occurrence Occurrence, string? Heading, string Top
 /// <summary>The person's own calendar: a day, a week, a month, a list, or what a search found.</summary>
 public partial class CalendarView : UserControl
 {
-    private enum Look { Day, Week, Month, List }
-
     private const double WideBar = 980, OneLineBar = 600, ListWithDetails = 760, WordsOnButtons = 560;
     private const double PopWidth = 370, PopEdge = 12, PopGap = 8;
+
+    private static Preferences Chosen => ((App)Application.Current).Preferences;
 
     private readonly HoursView _hours = new();
     private readonly MonthView _month = new();
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(20) };
     private IReadOnlyList<CalendarEvent> _events = [];
-    private Look _look = Look.Week;
+    private CalendarLook _look = Chosen.CalendarOpensOn;
     private DateTime _day = DateTime.Today, _drawnOn = DateTime.Today;
     private bool _thin, _filling, _telling;
     private Occurrence? _open;
@@ -45,7 +45,7 @@ public partial class CalendarView : UserControl
         Body.Children.Add(_hours);
         Body.Children.Add(_month);
         _hours.Scrolled += ClosePop;
-        _month.DayAsked += day => { _look = Look.Day; GoTo(day); };
+        _month.DayAsked += day => { _look = CalendarLook.Day; GoTo(day); };
         _clock.Tick += (_, _) => { if (_drawnOn != DateTime.Today) Draw(); else _hours.Tick(DateTime.Now); };
         // Nothing moves while nobody can see it.
         IsVisibleChanged += (_, _) => { if (IsVisible) { Draw(); _clock.Start(); } else { ClosePop(); _clock.Stop(); } };
@@ -92,7 +92,7 @@ public partial class CalendarView : UserControl
     private static Visibility When(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     private bool IsSearching => Agenda.Words(EventSearch.Text).Count > 0;
     /// <summary>A thin window has room for one day only.</summary>
-    private Look Shown => IsSearching ? Look.List : _thin ? Look.Day : _look;
+    private CalendarLook Shown => IsSearching ? CalendarLook.List : _thin ? CalendarLook.Day : _look;
     private bool HasDetails => ListSide.ActualWidth >= ListWithDetails || (ListSide.ActualWidth == 0 && ActualWidth >= ListWithDetails);
 
     public DateTime Day => _day;
@@ -100,6 +100,14 @@ public partial class CalendarView : UserControl
     public void Show(IReadOnlyList<CalendarEvent> events)
     {
         _events = events;
+        if (IsVisible) Draw();
+    }
+
+    /// <summary>Puts what was changed in Settings to use.</summary>
+    public void Follow(Preferences before)
+    {
+        if (Chosen.CalendarOpensOn != before.CalendarOpensOn) { _look = Chosen.CalendarOpensOn; EventSearch.Text = ""; }
+        if (Chosen.DayStartsAt != before.DayStartsAt) _hours.ScrollTo(Chosen.DayStartsAt);
         if (IsVisible) Draw();
     }
 
@@ -156,14 +164,14 @@ public partial class CalendarView : UserControl
     private void OnView(object sender, RoutedEventArgs e)
     {
         if (_telling) return;
-        _look = sender == DayChoice ? Look.Day : sender == WeekChoice ? Look.Week : sender == MonthChoice ? Look.Month : Look.List;
+        _look = sender == DayChoice ? CalendarLook.Day : sender == WeekChoice ? CalendarLook.Week : sender == MonthChoice ? CalendarLook.Month : CalendarLook.List;
         GoTo(_day);
     }
 
     private void OnEarlier(object sender, RoutedEventArgs e) => Step(-1);
     private void OnLater(object sender, RoutedEventArgs e) => Step(1);
 
-    private void Step(int by) => GoTo(Shown switch { Look.Day => _day.AddDays(by), Look.Week => _day.AddDays(7 * by), _ => new DateTime(_day.Year, _day.Month, 1).AddMonths(by) is var month && IsThisMonth(month) ? DateTime.Today : month });
+    private void Step(int by) => GoTo(Shown switch { CalendarLook.Day => _day.AddDays(by), CalendarLook.Week => _day.AddDays(7 * by), _ => new DateTime(_day.Year, _day.Month, 1).AddMonths(by) is var month && IsThisMonth(month) ? DateTime.Today : month });
 
     private static bool IsThisMonth(DateTime day) => (day.Year, day.Month) == (DateTime.Today.Year, DateTime.Today.Month);
 
@@ -207,12 +215,12 @@ public partial class CalendarView : UserControl
 
     // ---- drawing
 
-    /// <summary>The days of the week on show: Monday to Friday, and a day of the weekend that has something on it or is today.</summary>
+    /// <summary>The days of the week on show: Monday to Friday, and a day of the weekend that has something on it or is today, unless the person always wants both.</summary>
     private List<DateTime> WeekOf(DateTime day)
     {
         var first = Weeks.Start(day);
-        var events = Agenda.Between(_events, first.AddDays(5), first.AddDays(7));
-        return Enumerable.Range(0, 7).Select(i => first.AddDays(i)).Where((d, i) => i < 5 || d == DateTime.Today || (Shown == Look.Day && d == _day) || events.Any(o => o.IsOn(d))).ToList();
+        var events = Agenda.Between(_events, first, first.AddDays(7));
+        return Enumerable.Range(0, 7).Select(i => first.AddDays(i)).Where(d => Chosen.AlwaysWeekends || d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) || d == DateTime.Today || (Shown == CalendarLook.Day && d == _day) || events.Any(o => o.IsOn(d))).ToList();
     }
 
     private void Draw()
@@ -222,20 +230,20 @@ public partial class CalendarView : UserControl
         _drawnOn = now.Date;
         var focused = Keyboard.FocusedElement is Button { Tag: Occurrence o } && IsKeyboardFocusWithin ? o : null;
         ShowDates();
-        _hours.Visibility = When(look is Look.Day or Look.Week);
-        _month.Visibility = When(look == Look.Month);
-        ListSide.Visibility = When(look == Look.List);
-        DayStrip.Visibility = When(_thin && look == Look.Day);
+        _hours.Visibility = When(look is CalendarLook.Day or CalendarLook.Week);
+        _month.Visibility = When(look == CalendarLook.Month);
+        ListSide.Visibility = When(look == CalendarLook.List);
+        DayStrip.Visibility = When(_thin && look == CalendarLook.Day);
         // The event on show may have been changed, or be gone.
         if (_open is { } open) { _open = Find(open); if (Pop.Visibility == Visibility.Visible) { if (_open == null) ClosePop(); else FillPop(_open); } }
         (string, DateTime)? key = Pop.Visibility == Visibility.Visible && _open != null ? KeyOf(_open) : null;
 
-        if (look is Look.Day or Look.Week)
+        if (look is CalendarLook.Day or CalendarLook.Week)
         {
-            var days = look == Look.Week ? WeekOf(_day) : [_day];
+            var days = look == CalendarLook.Week ? WeekOf(_day) : [_day];
             _hours.Fill(days, Agenda.Between(_events, days[0], days[^1].AddDays(1)), now, _thin, key, Press);
         }
-        else if (look == Look.Month)
+        else if (look == CalendarLook.Month)
         {
             var first = Weeks.Start(new DateTime(_day.Year, _day.Month, 1));
             _month.Fill(_day, Agenda.Between(_events, first, first.AddDays(42)), now.Date, key, Press);
@@ -254,17 +262,17 @@ public partial class CalendarView : UserControl
         var look = Shown;
         var brief = _thin || ActualWidth < WideBar;
         _telling = true;
-        (DayChoice.IsChecked, WeekChoice.IsChecked, MonthChoice.IsChecked, ListChoice.IsChecked) = IsSearching ? (false, false, false, false) : (look == Look.Day, look == Look.Week, look == Look.Month, look == Look.List);
+        (DayChoice.IsChecked, WeekChoice.IsChecked, MonthChoice.IsChecked, ListChoice.IsChecked) = IsSearching ? (false, false, false, false) : (look == CalendarLook.Day, look == CalendarLook.Week, look == CalendarLook.Month, look == CalendarLook.List);
         _telling = false;
         Dates.Visibility = TodayButton.Visibility = When(!IsSearching);
         FoundText.Visibility = When(IsSearching);
-        var week = look == Look.Week ? WeekOf(_day) : [];
+        var week = look == CalendarLook.Week ? WeekOf(_day) : [];
         DatesText.Text = look switch
         {
-            Look.Day => EventWords.Day(_day, brief), Look.Week => EventWords.Range(week[0], week[^1], brief),
+            CalendarLook.Day => EventWords.Day(_day, brief), CalendarLook.Week => EventWords.Range(week[0], week[^1], brief),
             _ => _day.ToString(brief ? "MMM yyyy" : "MMMM yyyy")
         };
-        Picker?.Show(_day, look switch { Look.Week => d => Weeks.Start(d) == Weeks.Start(_day), Look.Month => d => (d.Year, d.Month) == (_day.Year, _day.Month), _ => d => d == _day });
+        Picker?.Show(_day, look switch { CalendarLook.Week => d => Weeks.Start(d) == Weeks.Start(_day), CalendarLook.Month => d => (d.Year, d.Month) == (_day.Year, _day.Month), _ => d => d == _day });
     }
 
     private void FillStrip()
@@ -353,7 +361,7 @@ public partial class CalendarView : UserControl
     /// <summary>Fills the part beside the list.</summary>
     private void ShowDetails()
     {
-        if (Shown != Look.List || !HasDetails) return;
+        if (Shown != CalendarLook.List || !HasDetails) return;
         if (_open is not { } o)
         {
             DetailsSide.Child = IsSearching ? null : NewButton();
@@ -387,9 +395,10 @@ public partial class CalendarView : UserControl
         return button;
     }
 
-    private void ShowInWeek(Occurrence o)
+    /// <summary>Goes to an event in its week, and opens it.</summary>
+    public void ShowInWeek(Occurrence o)
     {
-        _look = Look.Week;
+        _look = CalendarLook.Week;
         GoTo(o.Start.Date);
         ShowEvent(o);
     }
@@ -476,7 +485,7 @@ public partial class CalendarView : UserControl
         Pop.Visibility = Visibility.Collapsed;
         PopInside.Child = null;
         if (_open != null && Block(_open) is { } block) block.ClearValue(BorderBrushProperty);
-        if (!HasDetails || Shown != Look.List) _open = null;
+        if (!HasDetails || Shown != CalendarLook.List) _open = null;
     }
 
     /// <summary>A press anywhere else closes the event.</summary>

@@ -11,6 +11,12 @@ public partial class MainWindow
     public static readonly RoutedCommand ShowMailSide = new(), ShowCalendarSide = new();
 
     private bool _inCalendar;
+    /// <summary>The choices the calendar was last fitted to.</summary>
+    private Preferences _followed = Chosen;
+    /// <summary>What there was a reminder for. An event that is moved gets another one.</summary>
+    private readonly HashSet<(string, DateTime)> _reminded = [];
+    /// <summary>What the notification on show is about, when it isn't about mail.</summary>
+    private Occurrence? _remindedOf;
     private int _unread;
     private IReadOnlyList<CalendarEvent> _events = [];
     /// <summary>Events end by themselves, without anything changing on Domino.</summary>
@@ -25,7 +31,7 @@ public partial class MainWindow
         Calendar.NewAsked += NewEvent;
         Calendar.EditAsked += o => AskEvent(o, o.Start.Date);
         Calendar.AnswerAsked += (o, answer) => _ = AnswerAsync(o, answer);
-        _eventsEnd.Tick += (_, _) => ShowCounts();
+        _eventsEnd.Tick += (_, _) => { ShowCounts(); Remind(); };
         _eventsEnd.Start();
         Closed += (_, _) => _eventsEnd.Stop();
         IsVisibleChanged += (_, _) => WatchCalendar();
@@ -74,13 +80,37 @@ public partial class MainWindow
         var (events, me) = await Task.Run(() => (_store.Events(), _store.NamesOf([OutgoingMail.BareAddress(_account.Email)]).Values.FirstOrDefault() ?? ""));
         if (load != _eventLoads) return;
         (Calendar.Me, Calendar.IsWhole, Calendar.IsRefused) = (me, _sync.CalendarRead, _sync.CalendarRefused);
-        _events = events;
+        _events = Chosen.ShowUnanswered ? events : events.Where(e => !e.Unanswered).ToList();
         ShowCounts();
-        Calendar.Show(events);
+        Remind();
+        Calendar.Show(_events);
     }
 
     /// <summary>The calendar is kept closest to Domino while someone is looking at it.</summary>
     private void WatchCalendar() => _sync.CalendarWatched = _inCalendar && IsVisible && WindowState != WindowState.Minimized;
+
+    // ---- reminders
+
+    /// <summary>Also while ACMail is the window in use: unlike new mail, an event about to start isn't on show there.</summary>
+    private void Remind()
+    {
+        if (_closing.IsCancellationRequested) return;
+        var now = DateTime.Now;
+        var due = Agenda.Upcoming(_events, now, TimeSpan.FromMinutes(Chosen.ReminderMinutes)).Where(o => _reminded.Add(CalendarParts.KeyOf(o))).ToList();
+        if (due.Count == 0) return;
+        _data.Log($"reminded of {due.Count}");
+        (_remindedOf, _alerted) = (due[0], null);
+        var details = Chosen.AlertDetails;
+        string Line(Occurrence o) => $"{EventWords.Until(o.Start, now)}, {EventWords.Hours(o)}";
+        if (due.Count == 1) App.Notify(details ? CalendarParts.TitleOf(due[0].Event) : "Event coming up", Line(due[0]) + (details && due[0].Event.Place != "" ? "\n" + due[0].Event.Place : ""));
+        else App.Notify($"{due.Count} events coming up", string.Join("\n", due.Take(3).Select(o => details ? $"{CalendarParts.TitleOf(o.Event)}: {EventWords.Hours(o)}" : Line(o))));
+    }
+
+    private void OpenReminded(Occurrence o)
+    {
+        ShowSide(true);
+        Calendar.ShowInWeek(o);
+    }
 
     // ---- the person's own events
 

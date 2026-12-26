@@ -137,6 +137,10 @@ public partial class MainWindow : Window
     private async void OnPreferences()
     {
         _sync.CheckEvery = TimeSpan.FromSeconds(Chosen.CheckSeconds);
+        var before = _followed;
+        _followed = Chosen;
+        if (before.ShowUnanswered != Chosen.ShowUnanswered) await LoadEventsAsync();
+        Calendar.Follow(before);
         await ReloadAsync();
     }
 
@@ -355,6 +359,7 @@ public partial class MainWindow : Window
     {
         if (!Chosen.Alerts || App.InUse || _closing.IsCancellationRequested) return;
         _data.Log($"told about {mail.Count} new");
+        _remindedOf = null;
         _alerted = mail.Count == 1 ? mail[0].Unid : null;
         var details = Chosen.AlertDetails;
         if (mail.Count == 1) App.Notify(details ? mail[0].Sender : "New mail", details ? mail[0].Subject == "" ? "(no subject)" : mail[0].Subject : "1 new message");
@@ -364,6 +369,7 @@ public partial class MainWindow : Window
     /// <summary>Goes to the message a notification was about, or to the inbox when it was about several.</summary>
     public async void OpenAlerted()
     {
+        if (_remindedOf is { } reminded) { OpenReminded(reminded); return; }
         ShowSide(false);
         var unid = _alerted;
         // A rule may have moved it by now.

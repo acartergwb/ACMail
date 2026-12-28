@@ -231,7 +231,10 @@ public partial class App : Application
     /// <summary>Raised after the colors or the text size change.</summary>
     public event Action? ColorsChanged;
 
-    public PageColors PageColors => new(Css("Back"), Css("Text"), Css("Accent"), Css("Line"), Zoom.GetValueOrDefault(Preferences.TextSize, 1));
+    public PageColors PageColors => new(Css("Back"), Css("Text"), Css("Accent"), Css("Line"), BarColor, Zoom.GetValueOrDefault(Preferences.TextSize, 1));
+
+    /// <summary>What Windows' own look gives the scroll bars of the lists.</summary>
+    private string BarColor => TryFindResource("ControlStrongFillColorDefaultBrush") is SolidColorBrush { Color: var c } ? $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}" : Css("Second");
 
     private string Css(string name) => ((SolidColorBrush)Resources[name]).Color is var c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : "";
 

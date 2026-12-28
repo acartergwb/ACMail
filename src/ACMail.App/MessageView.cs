@@ -64,6 +64,8 @@ internal sealed class MessageView(WebView2 browser, string folder)
         await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
         await core.CallDevToolsProtocolMethodAsync("Page.setLifecycleEventsEnabled", "{\"enabled\":true}");
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        // The process that draws messages takes seconds to start. An empty page starts it before the first message is opened.
+        Show(new("", "default-src 'none'", false), false);
     }
 
     /// <summary>What was asked for is not wanted any more, so nothing is said about it when it is painted.</summary>

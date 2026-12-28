@@ -121,4 +121,15 @@ public class PageTests
         Assert.Contains("-corner{background:#fff}", paper);
         Assert.Contains("background:rgba(0,0,0,.45) content-box", paper);
     }
+
+    [Fact]
+    public void The_line_under_the_header_never_follows_the_scrolling_as_an_animation()
+    {
+        // With such an animation the browser sometimes stopped scrolling at the ends of a message.
+        var page = Page("<p>Hello</p>").Html;
+        Assert.DoesNotContain("@keyframes", page);
+        Assert.DoesNotContain("animation-timeline", page);
+        Assert.Contains("html::after{position:absolute;background:#202126}", page);
+        Assert.Contains("html::after{position:absolute;background:#fff}", Page("<table bgcolor=\"#ffffff\"><tr><td>Hello</td></tr></table>").Html);
+    }
 }

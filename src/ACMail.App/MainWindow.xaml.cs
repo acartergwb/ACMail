@@ -74,7 +74,7 @@ public partial class MainWindow : Window
         _store = data.OpenMail();
         _sync = new SyncEngine(domino, _store, data.Log) { Rules = data.LoadRules() };
         _view = new MessageView(Browser, data.BrowserFolder);
-        _view.Painted += () => SayInBody(null);
+        _view.Painted += () => { if (_shown != null) SayInBody(null); };
         _outbox = new Outbox(domino, _store, account.Email);
         _sendTimer.Tick += (_, _) => SendNow();
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;

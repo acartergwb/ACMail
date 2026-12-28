@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Windows.Threading;
 using ACMail.Core;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -19,7 +20,14 @@ internal sealed class MessageView(WebView2 browser, string folder)
 
     private MessagePage? _page;
     private string _address = "";
-    private bool _pictures;
+    private bool _pictures, _painting;
+    private ulong _navigation;
+    private readonly DispatcherTimer _late = new() { Interval = PaintedBy };
+    /// <summary>A page that never says it was painted counts as painted this long after it was read.</summary>
+    private static readonly TimeSpan PaintedBy = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>The page last asked for is on show. Until then, the browser goes on showing the one before it.</summary>
+    public event Action? Painted;
 
     public async Task StartAsync()
     {
@@ -38,17 +46,43 @@ internal sealed class MessageView(WebView2 browser, string folder)
         core.WebResourceRequested += OnRequest;
         core.NavigationStarting += (_, e) =>
         {
-            if (e.Uri == _address) return;
+            if (e.Uri == _address) { _navigation = e.NavigationId; return; }
             e.Cancel = true;
             if (e.IsUserInitiated) OpenLink(e.Uri);
         };
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenLink(e.Uri); };
         core.DownloadStarting += (_, e) => e.Cancel = true;
+        core.ContentLoading += (_, e) => _painting = e.NavigationId == _navigation;
+        core.DOMContentLoaded += (_, e) => { if (_painting && e.NavigationId == _navigation) { _late.Stop(); _late.Start(); } };
+        _late.Tick += (_, _) => TellPainted();
+        // The browser has no event for this of its own.
+        core.GetDevToolsProtocolEventReceiver("Page.lifecycleEvent").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            // From here on the browser has the new page, so this can't be about the old one.
+            if (_painting && e.ParameterObjectAsJson.Contains("\"firstPaint\"", StringComparison.Ordinal)) TellPainted();
+        };
+        await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+        await core.CallDevToolsProtocolMethodAsync("Page.setLifecycleEventsEnabled", "{\"enabled\":true}");
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+    }
+
+    /// <summary>What was asked for is not wanted any more, so nothing is said about it when it is painted.</summary>
+    public void Forget()
+    {
+        _late.Stop();
+        (_address, _navigation, _painting) = ("", 0, false);
+    }
+
+    private void TellPainted()
+    {
+        _late.Stop();
+        _painting = false;
+        Painted?.Invoke();
     }
 
     public void Show(MessagePage page, bool pictures)
     {
+        Forget();
         (_page, _pictures) = (page, pictures);
         _address = Host + Guid.NewGuid().ToString("N");
         browser.CoreWebView2.Navigate(_address);

@@ -6,7 +6,7 @@ namespace ACMail.Tests;
 
 public class PageTests
 {
-    private static readonly PageColors Colors = new("#202126", "#DCDEE4", "#48C78E", "#34363c");
+    private static readonly PageColors Colors = new("#202126", "#DCDEE4", "#48C78E", "#34363c", "#ffffff8b");
     private static MessagePage Page(string html, string text = "", bool pictures = false) => MessagePage.Build(new("", "", "", "", html, text, []), Colors, pictures);
 
     [Fact]
@@ -111,4 +111,25 @@ public class PageTests
 
     [Fact]
     public void Text_size_is_part_of_the_page() => Assert.Contains("html{zoom:1.2}", MessagePage.Build(new("", "", "", "", "<p>x</p>", "", []), Colors with { Zoom = 1.2 }, false).Html);
+
+    [Fact]
+    public void The_scroll_bar_goes_with_the_paper()
+    {
+        string Page(string html) => MessagePage.Build(new("Dana Ruiz", "", "", "", html, "", []), Colors, false).Html;
+        Assert.Contains("background:#ffffff8b content-box", Page("<p>Hello</p>"));
+        var paper = Page("<table bgcolor=\"#ffffff\"><tr><td>Hello</td></tr></table>");
+        Assert.Contains("-corner{background:#fff}", paper);
+        Assert.Contains("background:rgba(0,0,0,.45) content-box", paper);
+    }
+
+    [Fact]
+    public void The_line_under_the_header_never_follows_the_scrolling_as_an_animation()
+    {
+        // With such an animation the browser sometimes stopped scrolling at the ends of a message.
+        var page = Page("<p>Hello</p>").Html;
+        Assert.DoesNotContain("@keyframes", page);
+        Assert.DoesNotContain("animation-timeline", page);
+        Assert.Contains("html::after{position:absolute;background:#202126}", page);
+        Assert.Contains("html::after{position:absolute;background:#fff}", Page("<table bgcolor=\"#ffffff\"><tr><td>Hello</td></tr></table>").Html);
+    }
 }

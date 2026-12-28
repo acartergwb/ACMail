@@ -35,6 +35,8 @@ public partial class MainWindow : Window
     /// <summary>A shorter time away than this doesn't end the New group.</summary>
     private static readonly TimeSpan Away = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan UndoFor = TimeSpan.FromSeconds(10);
+    /// <summary>For the browser: as wide as ever, but far to the side of the window.</summary>
+    private static readonly Thickness OutOfSight = new(-20_000, 0, 20_000, 0);
     private static App App => (App)Application.Current;
     private static Preferences Chosen => App.Preferences;
 
@@ -72,6 +74,7 @@ public partial class MainWindow : Window
         _store = data.OpenMail();
         _sync = new SyncEngine(domino, _store, data.Log) { Rules = data.LoadRules() };
         _view = new MessageView(Browser, data.BrowserFolder);
+        _view.Painted += () => SayInBody(null);
         _outbox = new Outbox(domino, _store, account.Email);
         _sendTimer.Tick += (_, _) => SendNow();
         _lastLook = long.TryParse(_store.Fact(LastLook), out var saved) ? DateTimeOffset.FromUnixTimeMilliseconds(saved) : DateTimeOffset.UtcNow;
@@ -421,6 +424,9 @@ public partial class MainWindow : Window
         ReadDate.Text = When(message.Date.LocalDateTime);
         ReadTo.Inlines.Clear();
         Files.ItemsSource = null;
+        // The browser still has the last message, and keeps it until the next one is painted.
+        _view.Forget();
+        SayInBody("");
         PicturesBar.Visibility = Visibility.Collapsed;
         Start.Visibility = Visibility.Collapsed;
         Reader.Visibility = Visibility.Visible;
@@ -535,10 +541,11 @@ public partial class MainWindow : Window
     private void ShowPage()
     {
         if (!_canShow || _shown == null) return;
-        if (_shown is { Html: "", Text: "" }) { PicturesBar.Visibility = Visibility.Collapsed; SayInBody("This message has no text."); return; }
+        if (_shown is { Html: "", Text: "" }) { PicturesBar.Visibility = Visibility.Collapsed; _view.Forget(); SayInBody("This message has no text."); return; }
         var page = MessagePage.Build(_shown, App.PageColors, _pictures);
         PicturesBar.Visibility = page.HasHiddenPictures ? Visibility.Visible : Visibility.Collapsed;
-        SayInBody(null);
+        // It has to be somewhere to paint, but not in sight yet. A message on show already stays until its new page is ready.
+        if (BodyNote.Visibility == Visibility.Visible) (Browser.Margin, Browser.Visibility) = (OutOfSight, Visibility.Visible);
         _view.Show(page, _pictures);
     }
 
@@ -547,7 +554,7 @@ public partial class MainWindow : Window
     {
         BodyNoteText.Text = note ?? "";
         BodyNote.Visibility = note == null ? Visibility.Collapsed : Visibility.Visible;
-        Browser.Visibility = note == null ? Visibility.Visible : Visibility.Hidden;
+        (Browser.Margin, Browser.Visibility) = note == null ? (default, Visibility.Visible) : (OutOfSight, Visibility.Hidden);
     }
 
     private void OnShowPictures(object sender, RoutedEventArgs e)

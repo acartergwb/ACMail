@@ -17,7 +17,6 @@ internal static class Wheel
     // Where a scroll that isn't on screen yet will end, so that quick movements add up.
     private static ScrollViewer? _moving;
     private static double _target;
-    private static bool _due;
 
     public static void Start() => EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnWheel));
 
@@ -36,31 +35,11 @@ internal static class Wheel
         }
         if (_moving != viewer)
         {
-            // Another list: the last one goes where it was going first.
-            if (_due) Move();
             (_moving, _target) = (viewer, viewer.VerticalOffset);
+            viewer.Dispatcher.InvokeAsync(() => _moving = null, DispatcherPriority.Loaded);
         }
         _target = Math.Clamp(_target - clicks * step, 0, viewer.ScrollableHeight);
-        if (!_due)
-        {
-            _due = true;
-            viewer.Dispatcher.InvokeAsync(Move, DispatcherPriority.Input);
-        }
-        e.Handled = true;
-    }
-
-    /// <summary>
-    /// Scrolls by all that has come in, after the last of it: input that is waiting goes before this. A list takes longer
-    /// to lay out than a trackpad takes to send its next message. Laid out for each one, they would pile up, and a turn
-    /// the other way would wait behind them for seconds.
-    /// </summary>
-    private static void Move()
-    {
-        if (!_due) return;
-        _due = false;
-        if (_moving is not { } viewer) return;
         viewer.ScrollToVerticalOffset(_target);
-        // Once it is there, the next movement starts from where the list is. It may have been scrolled another way since.
-        viewer.Dispatcher.InvokeAsync(() => { if (!_due) _moving = null; }, DispatcherPriority.Loaded);
+        e.Handled = true;
     }
 }

@@ -93,6 +93,10 @@ only then downloads other unread mail.
 
 Projects: `ACMail.Core` (API client, sync, store; no UI) and `ACMail.App`.
 
+Opening a message takes the browser out of sight at once, and back when it says that the new page
+has been painted, about a fifth of a second later. Left in place it would go on showing the last
+message under the new one's header.
+
 ## Domino REST API
 
 Mail lives under `/api/pim-v1` on the address from first launch. Sign in with
